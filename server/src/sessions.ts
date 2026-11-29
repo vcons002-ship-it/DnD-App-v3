@@ -483,6 +483,8 @@ export const deleteMap = db.transaction((mapId: string): void => {
     if (c === 0) dropInstance.run(refId);
   }
 
+  db.prepare('DELETE FROM measurements WHERE map_id = ?').run(mapId);
+  db.prepare('DELETE FROM annotations WHERE map_id = ?').run(mapId);
   db.prepare('DELETE FROM map_images WHERE map_id = ?').run(mapId);
   db.prepare('DELETE FROM maps WHERE id = ?').run(mapId);
 

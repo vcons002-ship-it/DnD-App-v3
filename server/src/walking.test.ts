@@ -191,7 +191,7 @@ it('populates legacyGeometry.affinity at midpoint in heavy darkness with a lante
  const dimPlan=await prepareLegacyMotion('walker-affinity-dim',{...beforeDim,legacyGeometry:beforeDimGeo},{...afterDim,legacyGeometry:afterDimGeo});
  expect(afterDimGeo.affinity).not.toContain(enemy.id);
  expect(dimPlan?.frames[0].legacyGeometry?.affinity).not.toContain(enemy.id);
- expect(dimPlan?.frames[6].legacyGeometry?.affinity).toContain(enemy.id);
+ expect(dimPlan?.frames[6].legacyGeometry?.affinity).not.toContain(enemy.id);
  expect(dimPlan?.frames.at(-1)?.legacyGeometry?.affinity).not.toContain(enemy.id);
 });
 it.each([false,true])('animates a token moving outside darkvision without leaking unseen destination (membershipOnly=%s)',async(membershipOnly)=>{

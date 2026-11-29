@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { apiFetch } from '../lib/api';
 import { SoundSettings } from './SoundSettings';
 import { BuildVersionNote } from './ToolbarPerfStats';
 import {DmInterfaceControls} from './DmInterfaceControls';
@@ -170,7 +171,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     try {
       const form = new FormData();
       form.append('pdf', file);
-      const res = await fetch('/api/rulebook', {
+      const res = await apiFetch('/api/rulebook', {
         method: 'POST',
         headers: passphrase ? { 'x-dm-passphrase': passphrase } : undefined,
         body: form,
@@ -190,7 +191,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   };
 
   const removeRulebook = async () => {
-    await fetch('/api/rulebook', {
+    await apiFetch('/api/rulebook', {
       method: 'DELETE',
       headers: passphrase ? { 'x-dm-passphrase': passphrase } : undefined,
     }).catch(() => {});
@@ -238,9 +239,12 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
       // Only send the key if the DM typed a new one (blank = leave unchanged).
       if (apiKey.trim()) body.geminiApiKey = apiKey.trim();
       if (passphrase) body.dmPassphrase = passphrase;
-      const res = await fetch('/api/settings', {
+      const res = await apiFetch('/api/settings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(passphrase ? { 'x-dm-passphrase': passphrase } : {}),
+        },
         body: JSON.stringify(body),
       });
       if (!res.ok) {

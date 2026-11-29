@@ -7,16 +7,14 @@
 import { abilityMod, proficiencyBonus, type AbilityKey } from './skills.js';
 import { slotReference2024 } from './resourceDisplay.js';
 import { effectiveStats, type ModSource } from './modifiers.js';
+import { CORE_CLASSES_2024, type CoreClass } from './coreClasses.js';
+
+export { CORE_CLASSES_2024, type CoreClass };
 
 export const PROGRESSION_SOURCE_2024 =
   'https://www.dndbeyond.com/sources/dnd/br-2024/character-classes';
 export const LEVEL_UP_SOURCE_2024 =
   'https://www.dndbeyond.com/sources/dnd/br-2024/creating-a-character#GainingaLevel';
-export const CORE_CLASSES_2024 = [
-  'barbarian', 'bard', 'cleric', 'druid', 'fighter', 'monk',
-  'paladin', 'ranger', 'rogue', 'sorcerer', 'warlock', 'wizard',
-] as const;
-export type CoreClass = (typeof CORE_CLASSES_2024)[number];
 
 export type ClassProgression = {
   classKey: CoreClass;

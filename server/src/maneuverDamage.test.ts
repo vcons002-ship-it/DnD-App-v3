@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { createSession, createMap, setActiveMap, createCharacter, createToken,
+import { createSession, createMap, setActiveMap, createCharacter, createToken, moveToken,
   setManualDamage, setSheetAbility, getCharacter, listRollLog, setResource,
   setConcentration, setCondition, getRollEntry, updateCharacter } from './sessions.js';
 import { resolveAttack, resolveAttackDamage, resolveManeuver } from './combat.js';
@@ -130,6 +130,7 @@ it('holds maximum unmodified superiority d8s before requesting the save, without
 
 it('auto-fails Pushing Attack STR save on a Paralyzed target with clear push reveal and log outcome', async () => {
   const f = arena(true);
+  moveToken(f.b.id, 600, 0);
   updateCharacter(f.ch.id, { weapons: [{ name: 'Sword', kind: 'melee', damage: '1d6', attackBonus: 100 }] });
   setSheetAbility('pc', f.ch.id, { ...getManeuver('Pushing Attack')!, id: 'push' });
   setCondition('pc', f.target.id, { id: 'par', label: 'Paralyzed', aura: 'red', isConcentration: false });

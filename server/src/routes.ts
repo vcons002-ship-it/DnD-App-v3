@@ -444,6 +444,7 @@ export function createApiRouter(io: IOServer): Router {
 
   // Preview another session's maps (with token counts) for the import picker.
   router.get('/sessions/:code/maps', (req, res) => {
+    if (!requireDm(req, res)) return;
     res.json(listMapsForImport(req.params.code));
   });
 
@@ -651,7 +652,8 @@ export function createApiRouter(io: IOServer): Router {
   });
 
   // Full chunk text for the toolbar reader/search (DM backup reference).
-  router.get('/rulebook/content', (_req, res) => {
+  router.get('/rulebook/content', (req, res) => {
+    if (!requireDm(req, res)) return;
     res.json(getRulebookChunks());
   });
 
@@ -676,6 +678,7 @@ export function createApiRouter(io: IOServer): Router {
   // Creature search for the autofill box: SRD + the cross-session library.
   // Library hits surface homebrew/AI creatures without ever calling Gemini.
   router.get('/creatures', (req, res) => {
+    if (!requireDm(req, res)) return;
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     const lib = searchLibraryCreatures(q);
     const libNames = new Set(lib.map((c) => c.name.toLowerCase()));
@@ -790,6 +793,7 @@ export function createApiRouter(io: IOServer): Router {
 
   // ---- Cross-session library (DM-curated creatures + items) ----
   router.get('/library/creatures', (req, res) => {
+    if (!requireDm(req, res)) return;
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     res.json(searchLibraryCreatures(q, 1000));
   });
@@ -905,8 +909,11 @@ export function createApiRouter(io: IOServer): Router {
    catch(error){await fs.promises.unlink(req.file.path).catch(()=>{});return res.status(422).json({error:error instanceof Error?error.message:'Could not read that map.'});}
   });
 
-  // DM uploads a custom token icon image; returns its served path.
-  router.post('/icons', upload.single('image'), (req, res) => {
+  // DM or player uploads a custom token icon image; returns its served path.
+  router.post('/icons', (req, res, next) => {
+    if (rateLimited(req, res, 'upload-icon', 30, 60_000)) return;
+    next();
+  }, upload.single('image'), (req, res) => {
     if (!req.file) return res.status(400).json({ error: 'image required' });
     res.status(201).json({ icon: `/uploads/${req.file.filename}` });
   });

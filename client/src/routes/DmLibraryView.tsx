@@ -76,7 +76,7 @@ export function DmLibraryView() {
           source === 'library'
             ? `/api/library/creatures?q=${encodeURIComponent(query)}`
             : `/api/creatures?q=${encodeURIComponent(query)}`;
-        const res = await fetch(url);
+        const res = await apiFetch(url);
         if (!res.ok || cancelled) return;
         const data = await res.json();
         // The library route returns a bare array; /api/creatures wraps it.
