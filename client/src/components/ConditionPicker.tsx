@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Condition, TokenKind } from '../../../shared/types';
 import { conditionRule } from '../../../shared/conditionRules';
+import { exhaustionLevel } from '../../../shared/spellBuffs';
 import { STANDARD_CONDITIONS } from '../lib/conditions';
 import { useStore } from '../state/socket';
 
@@ -47,6 +48,14 @@ export function ConditionPicker({ kind, refId, conditions, collapsibleEditor = f
       });
   };
 
+  const exhConds = conditions.filter((c) => !c.isConcentration && /^exhaustion\b/i.test(c.label.trim()));
+  const exhLevel = exhaustionLevel({ conditions });
+  const setExhaustion = (nextLevel: number) => {
+    const clamped = Math.max(0, Math.min(6, nextLevel));
+    for (const c of exhConds) clearCondition(kind, refId, c.id);
+    if (clamped > 0) setCondition(kind, refId, { label: `Exhaustion ${clamped}`, aura: 'red', isConcentration: false });
+  };
+
   // The chip grid + concentration toggle + custom buff/nerf — collapsed for
   // players, always shown for the DM.
   const editor = (
@@ -68,12 +77,30 @@ export function ConditionPicker({ kind, refId, conditions, collapsibleEditor = f
         })}
       </div>
 
-      <button
-        className={`chip ${concentration ? 'chip-on blue' : ''}`}
-        onClick={toggleConcentration}
-      >
-        Concentration
-      </button>
+      <div className="dice-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+        <button
+          className={`chip ${concentration ? 'chip-on blue' : ''}`}
+          onClick={toggleConcentration}
+        >
+          Concentration
+        </button>
+        {exhLevel > 0 ? (
+          <span className="dice-row" style={{ gap: 2 }} title={conditionRule('Exhaustion')}>
+            <button type="button" className="btn tiny" aria-label="Decrease Exhaustion" onClick={() => setExhaustion(exhLevel - 1)}>−</button>
+            <button type="button" className="chip chip-on red" onClick={() => setExhaustion(0)}>Exhaustion {exhLevel}</button>
+            <button type="button" className="btn tiny" aria-label="Increase Exhaustion" disabled={exhLevel >= 6} onClick={() => setExhaustion(exhLevel + 1)}>+</button>
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="chip"
+            title={conditionRule('Exhaustion')}
+            onClick={() => setExhaustion(1)}
+          >
+            Exhaustion
+          </button>
+        )}
+      </div>
 
       <div className="buff-row">
         <input

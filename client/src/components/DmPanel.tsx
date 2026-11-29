@@ -473,7 +473,16 @@ export function DmPanel({ snapshot, pending, onPickSpawn, section }: Props) {
               <button
                 className="btn tiny"
                 title="Remove this spawn button"
-                onClick={() => deleteMonster(m.id)}
+                onClick={async () => {
+                  if (await confirmAction({
+                    title: m.objectKind ? 'Remove object template?' : 'Remove creature template?',
+                    acceptLabel: 'Remove',
+                    danger: true,
+                    message: `Remove "${m.name}" and any tokens spawned from it?`,
+                  })) {
+                    deleteMonster(m.id);
+                  }
+                }}
               >
                 ✕
               </button>

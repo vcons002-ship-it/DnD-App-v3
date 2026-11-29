@@ -339,9 +339,9 @@ export function createBattlefieldLighting(scene:Scene,key:DirectionalLight,ambie
       try{
         renderer.setClearColor(0,0);
         if(!fieldChecked){
-          fieldChecked=true;
           const gl=renderer.getContext?.();
           if(gl&&!gl.isContextLost?.()){
+            fieldChecked=true;
             const hasHalfFloat=renderer.extensions?.has('EXT_color_buffer_half_float')||renderer.extensions?.has('EXT_color_buffer_float');
             const hasFloatBlend=renderer.extensions?.has('EXT_float_blend');
             renderer.setRenderTarget(field);
@@ -355,6 +355,7 @@ export function createBattlefieldLighting(scene:Scene,key:DirectionalLight,ambie
               renderer.setRenderTarget(field);
             }
           }else{
+            if(!gl)fieldChecked=true;
             renderer.setRenderTarget(field);
           }
         }else{
@@ -370,6 +371,7 @@ export function createBattlefieldLighting(scene:Scene,key:DirectionalLight,ambie
       sceneTint:settings.sceneTint??'#ffffff',sceneTintStrength:plane.visible?settings.sceneTintStrength??0:0,sceneGradeOpacity:plane.visible?uniforms.gradeOpacity.value:0,
       wetGround:plane.visible?settings.groundWetness??0:0,lightningEnabled:plane.visible&&!!settings.lightning&&settings.weather==='rain',lightningFlash:fieldUniforms.stormFlash.value,
       carriedLanternPositions:JSON.stringify(lights.filter(l=>l.carried).map(l=>({id:l.id,x:l.x,y:l.y,height:l.height,fixtureHeight:l.fixtureHeight})))};},
+    resetContext(){fieldChecked=false;fieldKey='';},
     dispose(){scene.remove(plane);plane.geometry.dispose();material.dispose();for(const mesh of [shafts,cups,flames,frames,windows,handles])if(mesh){scene.remove(mesh);mesh.dispose();}
       shaftGeometry.dispose();cupGeometry.dispose();flameGeometry.dispose();lanternGeometry.dispose();handleGeometry.dispose();bronze.dispose();glow.dispose();wood.dispose();iron.dispose();flame.dispose();field.dispose();fieldGeometry.dispose();for(const entry of wallLights.values())entry.mesh.geometry.dispose();wallLights.clear();for(const entry of preparedWallLights.values())entry.mesh.geometry.dispose();preparedWallLights.clear();preparationTarget.dispose();preparationScene.clear();fieldMaterial.dispose();restore();},
   };

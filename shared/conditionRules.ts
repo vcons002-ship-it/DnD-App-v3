@@ -39,5 +39,7 @@ export const CONDITION_RULES: Record<string, string> = {
 
 /** The rules text for a condition label (case-insensitive), or '' if unknown. */
 export function conditionRule(label: string): string {
-  return CONDITION_RULES[label.trim().toLowerCase()] ?? '';
+  const key = label.trim().toLowerCase();
+  if (/^exhaustion\b/.test(key)) return CONDITION_RULES.exhaustion;
+  return CONDITION_RULES[key] ?? '';
 }

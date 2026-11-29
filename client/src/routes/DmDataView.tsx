@@ -5,6 +5,7 @@ import type {
   Token,
 } from '../../../shared/types';
 import { COMBAT_ROLE_ICON } from '../../../shared/combatRole';
+import { effectiveAc, effectiveStats } from '../../../shared/modifiers';
 import {
   resolveToken,
   sameTokenDisplay,
@@ -25,6 +26,12 @@ import { ConditionPopover } from '../components/ConditionPopover';
 import { AiStatus } from '../components/AiStatus';
 import { Toast } from '../components/Toast';
 import { ConnectionStatus } from '../components/ConnectionStatus';
+import { RollRevealOverlay } from '../components/RollRevealOverlay';
+import { PlayerDamagePrompt } from '../components/PlayerDamagePrompt';
+import { CombatMoments } from '../components/CombatMoments';
+import { ChromaticOrbPrompt } from '../components/ChromaticOrbPrompt';
+import { TriggeredSpellPrompt } from '../components/TriggeredSpellPrompt';
+import { MarkTransferPrompt } from '../components/MarkTransferPrompt';
 
 const DISPOSITION_HEX: Record<string, string> = {
   friendly: '#39c46b',
@@ -286,9 +293,9 @@ export function DmDataView() {
                     key={t.id}
                     token={t}
                     display={resolveToken(snapshot, t)}
-                    stats={entity && 'stats' in entity ? entity.stats : undefined}
+                    stats={entity && 'stats' in entity ? effectiveStats(entity).scores : undefined}
                     armorClass={
-                      entity && 'armorClass' in entity ? entity.armorClass : undefined
+                      entity && 'armorClass' in entity ? effectiveAc(entity) : undefined
                     }
                     rank={rankOf.get(t.id) ?? null}
                     isTurn={t.id === snapshot.activeTurnTokenId}
@@ -332,6 +339,12 @@ export function DmDataView() {
           DM window — without these, AI fills from here gave no visible feedback. */}
       <AiStatus />
       <ConnectionStatus />
+      <RollRevealOverlay />
+      <PlayerDamagePrompt />
+      <CombatMoments />
+      <ChromaticOrbPrompt />
+      <TriggeredSpellPrompt />
+      <MarkTransferPrompt />
       <Toast />
     </div>
   );

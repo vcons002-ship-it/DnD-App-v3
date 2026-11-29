@@ -48,5 +48,6 @@ export function createMiniatureMaskCache(){
       return changed;
     },
     get updates(){return updates;},
+    reset(){previousCamera='';visible.clear();cameraProjection.length=0;cameraWorld.length=0;},
   };
 }

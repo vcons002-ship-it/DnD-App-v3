@@ -1272,7 +1272,7 @@ export const useStore = create<Store>((set, get) => ({
       renderSerial++;renderPending=false;renderHpQueue.length=0;
       set({hiddenRollReview:null,hiddenRollSubmitting:false});
       completedLiveTrays.clear();
-      set({liveDice:null,resolvingDice:null, skippedLiveDiceId:null, areaCast:null,rayCast:null,spellAreaPreviews:{},teleportCast:null, chatAccessToken: null});
+      set({liveDice:null,resolvingDice:null, skippedLiveDiceId:null, areaCast:null,rayCast:null,spellAreaPreviews:{},teleportCast:null, chatAccessToken: null, aiBusy: false, assistantThinking: false});
       if (reason === 'io client disconnect') return; // we asked to leave
       set((s) => (s.status === 'connected' ? { status: 'reconnecting' } : {}));
     });
@@ -1349,7 +1349,9 @@ export const useStore = create<Store>((set, get) => ({
     new Promise((resolve) => {
       const sock = get().socket;
       if (!sock) return resolve([]);
-      sock.emit('session:importPreview', { sourceCode, mapIds }, resolve);
+      sock.timeout(10000).emit('session:importPreview', { sourceCode, mapIds }, (err: unknown, res: ImportCharConflict[]) =>
+        resolve(err || !Array.isArray(res) ? [] : res),
+      );
     }),
   setFogLayer: (mapId, layer, enabled) =>
     get().socket?.emit('fog:setLayer', { mapId, layer, enabled }),

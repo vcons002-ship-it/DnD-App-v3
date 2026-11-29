@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useStore } from '../state/socket';
+import { loadSavedSession, useStore } from '../state/socket';
 import { DmDataView } from './DmDataView';
 
 /**
@@ -16,7 +16,17 @@ export function DmDataRoute() {
   const snapshot = useStore((s) => s.snapshot);
   const connect = useStore((s) => s.connect);
   const code = (params.get('code') ?? '').toUpperCase();
-  const [passphrase, setPassphrase] = useState('');
+  const [passphrase, setPassphrase] = useState(() => loadSavedSession()?.dmPassphrase ?? '');
+
+  useEffect(() => {
+    if (status !== 'idle') return;
+    const saved = loadSavedSession();
+    const targetCode = code || saved?.code;
+    if (saved?.role === 'dm' && saved.dmPassphrase && targetCode) {
+      connect(targetCode, 'dm', saved.dmPassphrase);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Stay on the dashboard through a reconnect blip (keep the last snapshot).
   if (

@@ -4,7 +4,7 @@ import { checkAdvantage, saveAdvantage, saveAutoFail } from '../../shared/condit
 import { parseConsumable } from '../../shared/consumables.js';
 import { rollDice, withDiceMetadata } from '../../shared/dice.js';
 import { effectiveStats, saveExtra, skillExtra } from '../../shared/modifiers.js';
-import { rollBlessBaneBonus } from '../../shared/spellBuffs.js';
+import { exhaustionD20Penalty, exhaustionLevel, rollBlessBaneBonus } from '../../shared/spellBuffs.js';
 import { checkReveal, diceReveal } from '../../shared/rollReveal.js';
 import { abilityMod, proficiencyBonus, SKILLS, signed } from '../../shared/skills.js';
 import type { Character, Monster, RollEntry, SheetAbility, Token } from '../../shared/types.js';
@@ -187,22 +187,28 @@ export function resolveCheck(
       ...ent.conditions.filter((cond) => cond.combatEffect?.checkDisadvantage).map((cond) => cond.combatEffect!.spell),
     ],
   );
+  const exhLvl = exhaustionLevel(ent);
+  const exhPen = exhaustionD20Penalty(ent);
   // dc 0 → unused; `proficient: false` makes it a plain ability check.
   const out = rollSavingThrow(c, ab, 0, adv.state, false, `${ab} Check`, { halflingLucky: hasHalflingLucky(ent) });
+  const total = out.total + exhPen;
   addRollLog(sessionId, {
     roller,
     label: `${ab} check`,
     expr: ab,
-    total: out.total,
+    total,
     detail:
-      `${ent.name} — ${ab} check: ${out.d20Detail} (${out.mod >= 0 ? '+' : ''}${out.mod}) = ${out.total}` +
+      `${ent.name} — ${ab} check: ${out.d20Detail} (${out.mod >= 0 ? '+' : ''}${out.mod})${exhLvl ? ` ${exhPen}[Exhaustion ${exhLvl}]` : ''} = ${total}` +
       (adv.reasons.length ? ` · ${adv.state ?? 'straight'}: ${adv.reasons.join(', ')}` : ''),
     reveal: checkReveal({
       who: ent.name,
       title: `${ab} check`,
       face: out.face,
-      total: out.total,
-      steps: [{ label: ab, value: out.mod }],
+      total,
+      steps: [
+        { label: ab, value: out.mod },
+        ...(exhLvl ? [{ label: `Exhaustion ${exhLvl}`, value: exhPen }] : []),
+      ],
     }),
     hideMods: hidesMods(kind, refId),
   });
@@ -343,12 +349,24 @@ export function resolveObjectCheck(
   const extra = skillExtra(character, 'Sleight of Hand');
   const abil = abilityMod(stats.DEX);
   const prof = proficient ? proficiencyBonus(character.level) : 0;
-  const bonus = abil + prof + extra.total;
+  const exhLvl = exhaustionLevel(character);
+  const exhPen = exhaustionD20Penalty(character);
+  const bonus = abil + prof + extra.total + exhPen;
   const breakdown =
     `${signed(abil)}[DEX]` +
     (prof ? ` ${signed(prof)}[PROF]` : '') +
-    extra.parts.map((p) => ` ${signed(p.value)}[${p.source}]`).join('');
-  const { face, detail: d20detail } = rollD20Detail(advantage, { halflingLucky: hasHalflingLucky(character) });
+    extra.parts.map((p) => ` ${signed(p.value)}[${p.source}]`).join('') +
+    (exhLvl ? ` ${signed(exhPen)}[Exhaustion ${exhLvl}]` : '');
+  const adv = checkAdvantage(
+    character.conditions.map((x) => x.label),
+    advantage,
+    strFeatureAdv('pc', character.id, 'DEX'),
+    [
+      ...hexDisadvantage(sessionId, 'pc', character.id, 'DEX'),
+      ...character.conditions.filter((c) => c.combatEffect?.checkDisadvantage).map((c) => c.combatEffect!.spell),
+    ],
+  );
+  const { face, detail: d20detail } = rollD20Detail(adv.state, { halflingLucky: hasHalflingLucky(character) });
   const total = face + bonus;
   const success = total >= dc;
   const verb = kind === 'disarm' ? 'disarm' : 'pick the lock on';
@@ -360,7 +378,8 @@ export function resolveObjectCheck(
     total,
     detail:
       `${character.name} tries to ${verb} ${object.name}: ${d20detail} ${breakdown} = ` +
-      `${total} vs DC ${dc} — ${success ? ok : 'FAILED'}`,
+      `${total} vs DC ${dc} — ${success ? ok : 'FAILED'}` +
+      (adv.reasons.length ? ` · ${adv.state ?? 'straight'}: ${adv.reasons.join(', ')}` : ''),
     reveal: checkReveal({
       who: character.name,
       title: kind === 'disarm' ? 'Disarm trap' : 'Pick lock',
@@ -371,6 +390,7 @@ export function resolveObjectCheck(
         { label: 'DEX', value: abil },
         { label: 'PROF', value: prof },
         ...extra.parts.map((p) => ({ label: p.source, value: p.value })),
+        ...(exhLvl ? [{ label: `Exhaustion ${exhLvl}`, value: exhPen }] : []),
       ],
       outcome: success ? 'pass' : 'fail',
     }),
@@ -402,11 +422,14 @@ export function resolveSkillRoll(
   const extra = skillExtra(character, skill.name);
   const abil = abilityMod(stats[skill.ability]);
   const prof = proficient ? proficiencyBonus(character.level) : 0;
-  const bonus = abil + prof + extra.total;
+  const exhLvl = exhaustionLevel(character);
+  const exhPen = exhaustionD20Penalty(character);
+  const bonus = abil + prof + extra.total + exhPen;
   const breakdown =
     `${signed(abil)}[${skill.ability}]` +
     (prof ? ` ${signed(prof)}[PROF]` : '') +
-    extra.parts.map((p) => ` ${signed(p.value)}[${p.source}]`).join('');
+    extra.parts.map((p) => ` ${signed(p.value)}[${p.source}]`).join('') +
+    (exhLvl ? ` ${signed(exhPen)}[Exhaustion ${exhLvl}]` : '');
   // Conditions (Poisoned/Frightened) impose disadvantage on ability checks, folded
   // in with any manual adv/dis (any adv + any dis cancel to a straight roll).
   const adv = checkAdvantage(
@@ -443,6 +466,7 @@ export function resolveSkillRoll(
         { label: skill.ability, value: abil },
         { label: 'PROF', value: prof },
         ...extra.parts.map((p) => ({ label: p.source, value: p.value })),
+        ...(exhLvl ? [{ label: `Exhaustion ${exhLvl}`, value: exhPen }] : []),
       ],
     }),
   });

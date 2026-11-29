@@ -1,4 +1,5 @@
 import {invalidateExploration} from './exploration.js';
+import { exhaustionD20Penalty, exhaustionLevel } from '../../shared/spellBuffs.js';
 import { starterCreatures } from './creatures/starterLibrary.js';
 import {spikeMovement} from './advancedSpells.js';
 import {parseChatPrivacy, type ChatPrivacy, type StoredChatMessage} from './privateChat.js';
@@ -1333,7 +1334,7 @@ function initiativeBonus(token: Token): number {
     token.kind === 'pc' ? getCharacter(token.refId) : getMonster(token.refId);
   if (!entity) return 0;
   return (
-    abilityMod(effectiveStats(entity).scores.DEX) + initiativeExtra(entity).total
+    abilityMod(effectiveStats(entity).scores.DEX) + initiativeExtra(entity).total + exhaustionD20Penalty(entity)
   );
 }
 
@@ -1369,7 +1370,7 @@ const hasDeadMark = (conds: Condition[]): boolean =>
  * 0 HP or when marked Dead. Objects (doors, chests) are never "dead".
  */
 export function isDeadEntity(kind: TokenKind, e: Character | Monster): boolean {
-  if (hasDeadMark(e.conditions)) return true;
+  if (hasDeadMark(e.conditions) || exhaustionLevel(e) >= 6) return true;
   if (kind === 'pc') return (e as Character).deathSaves.failures >= 3;
   const m = e as Monster;
   return !m.objectKind && m.curHp <= 0;
@@ -3876,7 +3877,7 @@ export function setCondition(
   const conditions = entity.conditions.filter(
     // Spell bundles from different sources coexist. Clearing one spell must not
     // lift an independently applied Paralysis/Incapacitated condition.
-    (c) => condition.combatEffect ? c.id !== condition.id : c.label.toLowerCase() !== condition.label.toLowerCase(),
+    (c) => condition.combatEffect ? c.id !== condition.id : (c.id !== condition.id && c.label.toLowerCase() !== condition.label.toLowerCase()),
   );
   // A condition applied through here comes from a person or a spell, so it is
   // never engine-owned — drop any `source` a client sent, or healing could

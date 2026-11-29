@@ -2,7 +2,7 @@
 // shared/rests.ts; this module applies them to stored characters.
 import { db } from './db.js';
 import {
-  addRollLog, clearCondition, getCharacter, isDeadEntity, listCharacters, updateCharacter,
+  addRollLog, clearCondition, getCharacter, isDeadEntity, listCharacters, setCondition, updateCharacter,
 } from './sessions.js';
 import { applyDamageNoted } from './combat.js';
 import { rollDice } from '../../shared/dice.js';
@@ -12,6 +12,7 @@ import { diceReveal } from '../../shared/rollReveal.js';
 import {
   hitDiceLeft, hitDieHealing, hitDicePoolsFor, shortRestRecoveryForCharacter, type RestKind,
 } from '../../shared/rests.js';
+import { exhaustionLevel } from '../../shared/spellBuffs.js';
 import { isLegacyPactPool } from '../../shared/spellSlotPools.js';
 import type { Character } from '../../shared/types.js';
 
@@ -76,6 +77,20 @@ export function restCharacter(sessionId: string, characterId: string, kind: Rest
 
   if (kind === 'long') {
     let charNow = getCharacter(characterId) ?? c;
+    const exhConds = charNow.conditions.filter(
+      (cond) => !cond.isConcentration && /^exhaustion\b/i.test(cond.label.trim()),
+    );
+    if (exhConds.length) {
+      const exhLvl = exhaustionLevel(charNow);
+      for (const prev of exhConds) clearCondition('pc', characterId, prev.id);
+      if (exhLvl > 1) {
+        setCondition('pc', characterId, { ...exhConds[0], label: `Exhaustion ${exhLvl - 1}` });
+        out.restored.push(`Exhaustion ${exhLvl}→${exhLvl - 1}`);
+      } else {
+        out.restored.push('Exhaustion cleared');
+      }
+      charNow = getCharacter(characterId) ?? charNow;
+    }
     const harmConds = charNow.conditions.filter((cond) => !!cond.combatEffect?.harmMaxHpReduction);
     if (harmConds.length) {
       for (const hc of harmConds) clearCondition('pc', characterId, hc.id);

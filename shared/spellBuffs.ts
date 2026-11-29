@@ -8,6 +8,24 @@ import {activeCommand,commandInstruction} from './commandSpell.js';
 export type SpellBuffSource = { conditions?: readonly Condition[]; speed?: string };
 const label = (value: string): string => value.trim().toLowerCase();
 
+/** Highest active 2024 Exhaustion level (1–6), or 0 when absent. */
+export function exhaustionLevel(source: SpellBuffSource | undefined | null): number {
+  let max = 0;
+  for (const c of source?.conditions ?? []) {
+    if (c.isConcentration || !/^exhaustion\b/i.test(c.label.trim())) continue;
+    const m = /(\d+)/.exec(c.label);
+    const lvl = Math.min(6, Math.max(1, m ? Number(m[1]) : 1));
+    if (lvl > max) max = lvl;
+  }
+  return max;
+}
+
+/** 2024 Exhaustion d20 test penalty: -2 per level (-12 at level 6). */
+export function exhaustionD20Penalty(source: SpellBuffSource | undefined | null): number {
+  const lvl = exhaustionLevel(source);
+  return lvl > 0 ? lvl * -2 : 0;
+}
+
 export function hasHasteLethargy(source: SpellBuffSource): boolean {
   return (source.conditions ?? []).some(c => label(c.label) === 'haste lethargy');
 }
@@ -98,6 +116,12 @@ export function rollBlessBaneBonus(
     const signedExpr = /^[+-]/.test(expr) ? expr : `+${expr}`;
     notes.push(`${cond.combatEffect.spell || cond.label} ${signedExpr}[${rolled.total}]`);
   }
+  const exhLvl = exhaustionLevel(source);
+  if (exhLvl > 0) {
+    const pen = -2 * exhLvl;
+    bonus += pen;
+    notes.push(`Exhaustion ${exhLvl} ${pen}`);
+  }
   return {
     bonus,
     notes,
@@ -151,6 +175,7 @@ export function spellActionBlockMessage(source: SpellBuffSource, options: { inCo
 
 const ZERO_SPEED = new Set(['grappled', 'restrained', 'paralyzed', 'petrified', 'unconscious', 'haste lethargy']);
 export function speedIsZero(source: SpellBuffSource): boolean {
+  if (exhaustionLevel(source) >= 6) return true;
   const command=activeCommand(source);if(command&&(command.combatEffect!.commandResolved||['Halt','Grovel','Drop'].includes(command.combatEffect!.commandWord!)))return true;
   if(isHypnotized(source))return true;
   return (source.conditions ?? []).some(c => ZERO_SPEED.has(label(c.label)) || (!c.isConcentration && !!c.combatEffect?.zeroSpeed));
@@ -160,7 +185,7 @@ export function speedIsZero(source: SpellBuffSource): boolean {
 export function effectiveSpeed(source: SpellBuffSource): string {
   if (speedIsZero(source)) return '0 ft.';
   const speed = source.speed ?? '';
-  const reduction=Math.max(0,...(source.conditions??[]).map(c=>c.combatEffect?.speedReduction??0));
+  const reduction=Math.max(0,...(source.conditions??[]).map(c=>c.combatEffect?.speedReduction??0))+exhaustionLevel(source)*5;
   const bonus = (source.conditions ?? []).filter(c => !c.isConcentration).reduce((s, c) => s + (c.combatEffect?.speedBonus ?? 0), 0);
   const slowed = !!slowSpellCondition(source) || (source.conditions ?? []).some(c => !c.isConcentration && c.combatEffect?.slow);
   if (!activeHasteCondition(source) && !reduction && !bonus && !slowed) return speed;
