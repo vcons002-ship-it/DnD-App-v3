@@ -102,7 +102,8 @@ export function previewAttackAdvantage(
   }
   const within5ft = tokensWithin5ft(attacker, target, snapshot.map);
   const distanceFt = tokenDistanceFt(attacker, target, snapshot.map);
-  const baseAdv = evaluateAttackContext({
+  const rangeEval = weapon ? evaluateWeaponRange(weapon, distanceFt) : undefined;
+  return evaluateAttackContext({
     attackerConditions: attackerConds,
     targetConditions: targetConds,
     attackerEntity: {
@@ -120,17 +121,6 @@ export function previewAttackAdvantage(
     manual,
     targetTokenId: target.id,
     includeArmedManeuvers: true,
+    extraFeatureDis: rangeEval?.disadvantage ? [`long range (${weapon!.name})`] : undefined,
   }).adv;
-  if (weapon) {
-    const rangeEval = evaluateWeaponRange(weapon, distanceFt);
-    if (rangeEval.disadvantage) {
-      const reasons = [...baseAdv.reasons, `long range (${weapon.name})`];
-      const hasAdv = baseAdv.state === 'adv' || (baseAdv.state === undefined && baseAdv.reasons.length > 0);
-      return {
-        state: hasAdv ? undefined : 'dis',
-        reasons,
-      };
-    }
-  }
-  return baseAdv;
 }

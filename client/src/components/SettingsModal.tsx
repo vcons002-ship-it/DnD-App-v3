@@ -50,7 +50,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const [ollamaUrl, setOllamaUrl] = useState('');
   const [ollamaModel, setOllamaModel] = useState('');
   const [aiMode, setAiMode] = useState<'gemini' | 'local'>('gemini');
-  const [passphrase, setPassphrase] = useState('');
+  const [passphrase, setPassphrase] = useState(() => useStore.getState().dmPassphrase ?? '');
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>(
     'idle',
   );
@@ -191,11 +191,24 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   };
 
   const removeRulebook = async () => {
-    await apiFetch('/api/rulebook', {
-      method: 'DELETE',
-      headers: passphrase ? { 'x-dm-passphrase': passphrase } : undefined,
-    }).catch(() => {});
-    setRulebook(null);
+    setBookError('');
+    try {
+      const res = await apiFetch('/api/rulebook', {
+        method: 'DELETE',
+        headers: passphrase ? { 'x-dm-passphrase': passphrase } : undefined,
+      });
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({}));
+        setBookError(e.error ?? 'Could not remove rulebook');
+        setBookStatus('error');
+        return;
+      }
+      setBookStatus('idle');
+      setRulebook(null);
+    } catch {
+      setBookError('Could not reach the server');
+      setBookStatus('error');
+    }
   };
 
   const save = async () => {

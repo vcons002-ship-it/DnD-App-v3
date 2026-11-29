@@ -23,7 +23,8 @@ import {castDispelMagic,dispelTargetError} from './dispelMagic.js';
 import {advancedSpell} from '../../shared/advancedSpells.js';
 import {castInvisibility,invisibilityError,breakInvisibility,spikeConditions} from './advancedSpells.js';
 import {deferCast,getHeldCast,heldCasts,finishHeldCast,pruneExpiredHeldCasts,counterspellChoice} from './counterspell.js';
-import {tokensWithin5ft} from '../../shared/distance.js';
+import {tokenDistanceFt,tokensWithin5ft} from '../../shared/distance.js';
+import {evaluateWeaponRange} from '../../shared/weaponRange.js';
 import type {AbilityRollPayload} from '../../shared/types.js';
 import {isCommandSpell,commandWord,isStandardCommand,activeCommand} from '../../shared/commandSpell.js';
 import {castCommand,resolveCommandInstruction} from './commandSpell.js';
@@ -1283,11 +1284,13 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
           socket.emit('notice',{message:blocked,durationMs:8000});
           sendSnapshot(io,socket.id); return;
         }
+        const pc = t?.kind === 'pc' ? (creature as import('../../shared/types.js').Character | null) : null;
+        const canMovePc = !pc || (!pc.claimedBy && !pc.ownerId) || ownsCharacter(t!.refId);
         const allowed =
           !!t &&
           !t.isHidden &&
           t.mapId === getActiveMapId(sessionId()!) &&
-          (t.kind !== 'monster' || (!!m && m.disposition === 'friendly' && !m.objectKind));
+          (t.kind === 'pc' ? canMovePc : (!!m && m.disposition === 'friendly' && !m.objectKind));
         if (!allowed) {
           // The client optimistically moved the token (Konva) but the move is
           // rejected and no broadcast follows — re-sync THIS socket so its node
@@ -1325,6 +1328,10 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
         const command=creature&&activeCommand(creature);
         const commandMoves=command&&!command.combatEffect!.commandResolved&&['Approach','Flee'].includes(command.combatEffect!.commandWord!);
         if(creature && spellActionBlock(commandMoves?{...creature,conditions:creature.conditions.filter(c=>c.combatEffect?.spell!=='Command')}:creature)) return;
+        if (t.kind === 'pc') {
+          const pc = creature as import('../../shared/types.js').Character | null;
+          if (pc && (pc.claimedBy || pc.ownerId) && !ownsCharacter(t.refId)) return;
+        }
         if (t.kind === 'monster') {
           const m = getMonster(t.refId);
           if (!m || m.disposition !== 'friendly' || m.objectKind) return;
@@ -1927,7 +1934,7 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
       const c = getCharacter(characterId);
       if (!trap || trap.sessionId !== sid || trap.objectKind !== 'trap' || !c) return;
       if (!canReachVisibleObject(monsterId, characterId, false)) return;
-      const adv = advantage === 'adv' || advantage === 'dis' ? advantage : undefined;
+      const adv = isDm() && (advantage === 'adv' || advantage === 'dis') ? advantage : undefined;
       const { success } = resolveTrapDisarm(
         sid,
         rollerName(sid, commandSocketId(), isDm()),
@@ -2991,6 +2998,25 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
           } else {
             const m = getMonster(at.refId);
             if (!m || m.disposition !== 'friendly') return;
+          }
+          const tt = getToken(targetTokenId);
+          const map = getMap(at.mapId);
+          const weapon = attackerEntity?.weapons[weaponIndex];
+          if (tt && weapon && at.mapId === tt.mapId) {
+            const ch = at.kind === 'pc' ? attackerEntity as import('../../shared/types.js').Character : null;
+            const pool = ch?.resources['Superiority Dice'];
+            const hasDie = !!pool && pool.used < pool.max;
+            const wtags = (weapon.tags ?? []).map((t) => t.trim().toLowerCase());
+            const hasLunge = !!ch && hasDie && ch.sheetAbilities.some(
+              (ab) => ab.type === 'maneuver' && ab.maneuver?.active && ab.name.trim().toLowerCase() === 'lunging attack' &&
+                (!(ab.maneuver.appliesToTags ?? []).length || (ab.maneuver.appliesToTags ?? []).some((tg) => wtags.includes(tg.trim().toLowerCase()))),
+            );
+            const distFt = tokenDistanceFt(at, tt, map);
+            const rangeEval = evaluateWeaponRange(weapon, Math.max(0, distFt - (hasLunge ? 5 : 0)));
+            if (rangeEval.status === 'out') {
+              socket.emit('notice', { message: `Target is out of range for ${weapon.name} (${Math.round(distFt)} ft vs ${rangeEval.rangeText}).` });
+              return;
+            }
           }
         }
         // Attribute the roll to the ATTACKING creature, not the player's own PC,

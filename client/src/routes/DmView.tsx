@@ -84,15 +84,15 @@ export function DmView() {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       const tag = el?.tagName;
-      // Don't hijack Delete/Backspace while the user is editing any field —
-      // dropdowns and contentEditable count too, not just INPUT/TEXTAREA.
+      // Don't hijack Delete/Backspace while the user is editing any field or a dialog is open.
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
+      if (document.querySelector('.modal-backdrop, .popover-backdrop, .data-modal-backdrop, dialog[open], [role="dialog"], [role="alertdialog"]')) return;
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.length) {
         selectedIds.forEach((id) => deleteToken(id));
         setSelectedIds([]);
       }
-      // Ctrl/Cmd+Z undoes the last destructive action (server-side stack).
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      // Ctrl/Cmd+Z (without Shift/Alt) undoes the last destructive action (server-side stack).
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         undo();
       }

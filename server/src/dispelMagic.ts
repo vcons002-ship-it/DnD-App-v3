@@ -6,6 +6,7 @@ import {effectiveStats} from '../../shared/modifiers.js';
 import {spellcastingMod} from '../../shared/spellMath.js';
 import {spellcastingKeyFor} from '../../shared/spellExecution.js';
 import {checkAdvantage} from '../../shared/conditionEffects.js';
+import {exhaustionD20Penalty,exhaustionLevel} from '../../shared/spellBuffs.js';
 import {withDiceMetadata,usingPhysicalDice} from '../../shared/dice.js';
 import {activeMarks} from './marks.js';
 import {getSpell} from './spells/srd.js';
@@ -88,10 +89,11 @@ export function castDispelMagic(sid:string,roller:string,kind:TokenKind,id:strin
   if(g.level!>level){
    const key=kind==='pc'?spellcastingKeyFor(getCharacter(id)!,ability):ability.roll?.castingAbility??(['INT','WIS','CHA'] as const).reduce((best,k)=>caster.stats[k]>caster.stats[best]?k:best,'INT');
    const mod=spellcastingMod(effectiveStats(caster).scores,key),adv=checkAdvantage(caster.conditions.map(c=>c.label),manual,[],caster.conditions.filter(c=>c.combatEffect?.checkDisadvantage).map(c=>c.combatEffect!.spell));
+   const exhLvl=exhaustionLevel(caster),exhPen=exhaustionD20Penalty(caster);
    const roll=withDiceMetadata({label:`Dispel Magic — ${key} Spellcasting Check`,target:token??undefined},()=>rollD20Detail(adv.state));
-   const total=roll.face+mod,dc=10+g.level!;success=total>=dc;rollId=newId();
+   const total=roll.face+mod+exhPen,dc=10+g.level!;success=total>=dc;rollId=newId();
    addRollLog(sid,{roller,label:'Dispel Magic check',expr:`d20 + ${key}`,total,hideMods:kind==='monster',detail:`Dispel Magic → ${label}: ${g.name}, ${total} vs DC ${dc} — ${success?'dispelled':'remains'}.`,
-    reveal:{kind:'check',title:`Dispel Magic — ${key} Spellcasting Check`,attacker:caster.name,target:label,d20:roll.face,attackTotal:total,toHit:[{label:`${key} spellcasting ability`,value:mod}],outcome:success?'pass':'fail',effectOutcome:success?`${g.name} dispelled!`:`${g.name} remains!`,presentedLive:usingPhysicalDice(),...(token?{visibilityTarget:{kind:token.kind,refId:token.refId}}:{})}},rollId);
+    reveal:{kind:'check',title:`Dispel Magic — ${key} Spellcasting Check`,attacker:caster.name,target:label,d20:roll.face,attackTotal:total,toHit:[{label:`${key} spellcasting ability`,value:mod},...(exhLvl?[{label:`Exhaustion ${exhLvl}`,value:exhPen}]:[])],outcome:success?'pass':'fail',effectOutcome:success?`${g.name} dispelled!`:`${g.name} remains!`,presentedLive:usingPhysicalDice(),...(token?{visibilityTarget:{kind:token.kind,refId:token.refId}}:{})}},rollId);
   }else addRollLog(sid,{roller,label:'Dispel Magic',expr:'Spell ended',total:0,detail:`Dispel Magic → ${label}: ${g.name} ends automatically.`});
   if(success){removeGroup(sid,g);flash(rollId);}
  }

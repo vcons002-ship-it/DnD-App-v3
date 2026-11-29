@@ -66,11 +66,12 @@ export function LiveDiceOverlay({frame,result,onSkip,impactReady=false,compact=f
   if(diceTrigger?.kind==='savage-attacker'&&hasSavageResolution)return -1;
   return diceTrigger?.groups.findIndex(group=>group.indices.includes(i))??-1;
  };
+ const skipRef=useRef(skip);skipRef.current=skip;
  useEffect(()=>{
-  const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape')skip();};
+  const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape')skipRef.current();};
   window.addEventListener('keydown',onKey);
   return()=>window.removeEventListener('keydown',onKey);
- },[skip]);
+ },[]);
  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
  const canvas=useRef<HTMLCanvasElement>(null),root=useRef<HTMLDivElement>(null),card=useRef<HTMLDivElement>(null);
  const [resultSpace,setResultSpace]=useState({width:800,height:500});

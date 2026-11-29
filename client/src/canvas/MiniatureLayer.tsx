@@ -378,25 +378,35 @@ function createEngine(host: HTMLDivElement, initial: Props, report: (ids: string
   scene.add(key);
   for(const layer of [1,4,5,6,SPELL_IMPACT_LAYER,MINIATURE_NAME_LAYER]){ambient.layers.enable(layer);key.layers.enable(layer);}
   // A small neutral environment keeps metal readable without per-token lights/shadows.
-  let pmrem: PMREMGenerator | null = null;
-  let room: RoomEnvironment | null = null;
   let environment: WebGLRenderTarget | null = null;
+  const buildRoomEnvironment = () => {
+    let gen: PMREMGenerator | null = null;
+    let roomEnv: RoomEnvironment | null = null;
+    const prevEnv = environment;
+    try {
+      gen = new PMREMGenerator(renderer);
+      roomEnv = new RoomEnvironment();
+      environment = gen.fromScene(roomEnv, 0.04, 0.1, 100);
+      scene.environment = environment.texture;
+      scene.environmentIntensity = NEUTRAL_MINIATURE_LIGHTING.reflection;
+      prevEnv?.dispose();
+    } finally {
+      roomEnv?.dispose();
+      gen?.dispose();
+    }
+  };
   try {
-    pmrem = new PMREMGenerator(renderer);
-    room = new RoomEnvironment();
-    environment = pmrem.fromScene(room, 0.04, 0.1, 100);
-    scene.environment = environment.texture;
-    scene.environmentIntensity = NEUTRAL_MINIATURE_LIGHTING.reflection;
+    buildRoomEnvironment();
   } catch (error) {
     spellImpacts.dispose();spellColor.dispose();localShadows.dispose();gpuMapFloor.dispose();
     sharedCanvas.remove();sharedDepth.dispose();sharedTarget.dispose();sharedQuadGeometry.dispose();sharedCompositeMaterial.dispose();names.dispose();visionLift?.dispose();visionComposite?.dispose();
     silhouette.dispose();outlineMask.dispose();highlightMask.dispose(); maskMaterial.dispose();
-    environment?.dispose();
+    (environment as WebGLRenderTarget | null)?.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
     renderer.domElement.remove();
     throw error;
-  } finally { room?.dispose(); pmrem?.dispose(); }
+  }
   let camera: OrthographicCamera | PerspectiveCamera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 1000000);
   const loader = new GLTFLoader();
   if(!meshoptWorkersConfigured){meshoptWorkersConfigured=true;if(typeof Worker!=='undefined'){try{MeshoptDecoder.useWorkers(Math.max(1,Math.min(4,Math.floor(((typeof navigator!=='undefined'?navigator.hardwareConcurrency:4)||4)/2))));}catch{}}}
@@ -1460,7 +1470,7 @@ function createEngine(host: HTMLDivElement, initial: Props, report: (ids: string
       // Keep the same two ready bodies while this figure remains on-screen.
       // Reversing a zoom reuses their buffers/materials instead of decoding and
       // rebuilding them again. Leaving the viewport releases the dense tier.
-      const reuse=hasNear;
+      const reuse=onScreen&&hasNear;
       wanted.set(token.id,miniatureLodShouldPrepare(diameter,quality,onScreen)||reuse?near:definition);
       return {...token,definition};
     });
@@ -1538,7 +1548,7 @@ function createEngine(host: HTMLDivElement, initial: Props, report: (ids: string
     }
     for(const[id,instance]of preparedInstances){
       const quality=next.graphics?.modelQuality??'high',pair=miniatureLodPair(quality);
-      const token=tokenById.get(id),allowed=token?[pair.far,pair.near].map(level=>miniatureForLod(token.definition,level,quality).url):[];
+      const token=tokenById.get(id),allowed=token?[miniatureForLod(token.definition,pair.far,quality).url]:[];
       if(!token||token.definition.id!==instance.modelId||![token.definition.url,wantedModels.get(id)?.url,...allowed].includes(instance.url)){
 
         preparedInstances.delete(id);disposeInstance(instance);instancesVersion++;
@@ -1874,6 +1884,12 @@ function createEngine(host: HTMLDivElement, initial: Props, report: (ids: string
     onContextRestored: () => {
       if (disposed) return;
       failed = false;
+      try { buildRoomEnvironment(); } catch {}
+      bodyMaskCache.reset();
+      lastHighlightMaskKey = '';
+      sharedFrameKey = '';
+      battlefield?.lighting.resetContext();
+      visionComposite?.resetContext();
       drawnCameraKey = '';
       if (battlefield) renderer.shadowMap.needsUpdate = true;
       sync(sourceProps, true);

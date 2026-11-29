@@ -199,12 +199,13 @@ export function DicePanel({
     if (el) stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
   };
 
-  // Keep the newest entry in view as the feed grows — but only scroll the log
-  // container itself (never the page), and only when already at the bottom.
+  // Keep the newest entry in view as the feed grows — track the newest id too
+  // because rollLog caps at 30 entries and length plateaus.
+  const lastFeedId = feed[feed.length - 1]?.id;
   useEffect(() => {
     if (stickRef.current && logRef.current)
       logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [feed.length]);
+  }, [feed.length, lastFeedId]);
 
   const roll = (e: string) =>
     rollDice({

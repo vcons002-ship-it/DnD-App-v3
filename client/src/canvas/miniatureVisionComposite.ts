@@ -367,6 +367,7 @@ export function createMiniatureVisionComposite(renderer:WebGLRenderer, host:HTML
       try{renderer.autoClear=false;renderer.render(quadScene,quadCamera);}
       finally{renderer.autoClear=autoClear;}
     },
+    resetContext(){previous=undefined;cameraKey='';lastGradeCover=undefined;lastBodiesKey='';memoryVersion='';},
     dispose(){host.style.zIndex=originalZ;if(host.parentElement){delete host.parentElement.dataset.gpuVisionGrade;delete host.parentElement.dataset.gpuVisionFull;}for(const entry of entries.values()){entry.mesh.geometry.dispose();}entries.clear();lampGeometry.dispose();white.dispose();near.dispose();remembered.dispose();rangedMemory.dispose();rangeStencil.dispose();stencil.dispose();lamp.dispose();flashLamp.dispose();for(const e of flashEntries){e.mesh.geometry.dispose();e.mesh.material.dispose();}flashEntries.length=0;cover.dispose();frame?.dispose();memory?.dispose();bodyGrades.dispose();bodyCenters.dispose();composite.dispose();quadGeometry.dispose();},
   };
 }

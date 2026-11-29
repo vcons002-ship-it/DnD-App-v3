@@ -37,6 +37,7 @@ import {
   resolveTrapDisarm,
   useConsumable,
 } from './combatChecks.js';
+import { evaluateWeaponRange } from '../../shared/weaponRange.js';
 export {
   applyDamageNoted,
   areaSaveRequest,
@@ -663,7 +664,13 @@ export function resolveAttack(
   const distance=tokenDistanceFt(at,tt,getMap(at.mapId));
   if(targetEntity&&seesInvisible(targetEntity,distance))a.conditionLabels=a.conditionLabels.filter(v=>v.toLowerCase()!=='invisible');
   if(attackerEntity&&seesInvisible(attackerEntity,distance))t.conditionLabels=t.conditionLabels.filter(v=>v.toLowerCase()!=='invisible');
-  const weaponEval = evaluateAttackContext({ attackerConditions: attackerEntity?.conditions ?? [], targetConditions: targetEntity?.conditions ?? [], attackerEntity: attackerEntity ?? undefined, targetEntity: targetEntity ?? undefined, within5ft: within5, distanceFt: distance, manual: advantage, includeAttackerStances: false, extraFeatureAdv: [...(maneuverFired?.spec.grantsAdvantage ? [maneuverFired.ability.name] : []), ...stanceAdvNames] });
+  const extraReachFt = maneuverFired?.ability.name.trim().toLowerCase() === 'lunging attack' ? 5 : 0;
+  const rangeEval = evaluateWeaponRange(weapon, Math.max(0, distance - extraReachFt));
+  const disReasons = [
+    ...spellAttackDis(a.kind, a.refId),
+    ...(rangeEval.disadvantage ? [`long range (${weapon.name})`] : []),
+  ];
+  const weaponEval = evaluateAttackContext({ attackerConditions: attackerEntity?.conditions ?? [], targetConditions: targetEntity?.conditions ?? [], attackerEntity: attackerEntity ?? undefined, targetEntity: targetEntity ?? undefined, within5ft: within5, distanceFt: distance, manual: advantage, includeAttackerStances: false, extraFeatureAdv: [...(maneuverFired?.spec.grantsAdvantage ? [maneuverFired.ability.name] : []), ...stanceAdvNames], extraFeatureDis: disReasons });
   const autoCrit = autoCritFromConditions(t.conditionLabels, within5);
   // Feature advantage (a maneuver, Reckless Attack) is a named REASON, not a
   // replacement for what the player requested: a requested disadvantage now
@@ -678,7 +685,7 @@ export function resolveAttack(
       ...stanceAdvNames,
       ...targetGivesAdvantage(t.kind, t.refId),
     ],
-    spellAttackDis(a.kind,a.refId),
+    disReasons,
   );
 
   // Flat attack-roll bonus from the attacker's feats / equipped magic items

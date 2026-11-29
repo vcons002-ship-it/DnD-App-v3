@@ -278,4 +278,21 @@ const svgMockNode=()=>{const children:any[]=[];const el:any={id:'',attrs:new Map
   expect((compiled.uniforms as any).torchFieldScale.value).toBe(2);
   shared.dispose();torch.dispose();lighting.dispose();visibility.dispose();
  });
+ it('resets 3D mask cache and lighting field checks across WebGL context loss and restore',()=>{
+  const scene=new Scene(),camera=new OrthographicCamera(-5,5,5,-5,0.1,100),target={width:100,height:100} as any;
+  const cache=createMiniatureMaskCache();
+  expect(cache.needsRender(target,scene,camera)).toBe(true);
+  expect(cache.needsRender(target,scene,camera)).toBe(false);
+  cache.reset();
+  expect(cache.needsRender(target,scene,camera)).toBe(true);
+  const visibility=createEnvironmentVisibility();
+  const lighting=createBattlefieldLighting(scene,new DirectionalLight(),undefined,visibility.uniforms,{texture:new Texture(),resolution:new Vector2(100,100)},{} as any);
+  lighting.update({...DEFAULT_MAP_ENVIRONMENT,enabled:true,mist:false,mapWidth:1000,mapHeight:700,pixelsPerFoot:10,lights:[]} as any);
+  let checkCalls=0;
+  const renderer:any={shadowMap:{needsUpdate:true},getContext:()=>({FRAMEBUFFER:0x8D40,FRAMEBUFFER_COMPLETE:0x8CD5,isContextLost:()=>false,checkFramebufferStatus:()=>{checkCalls++;return 0x8CD5;}}),extensions:{has:()=>true},getRenderTarget:()=>null,setRenderTarget(){},getClearAlpha:()=>0,getClearColor:(c:any)=>c.set('black'),setClearColor(){},clear(){},render(){}};
+  lighting.renderField(renderer);expect(checkCalls).toBe(1);
+  lighting.renderField(renderer,1);expect(checkCalls).toBe(1);
+  lighting.resetContext();lighting.renderField(renderer,1);expect(checkCalls).toBe(2);
+  lighting.dispose();visibility.dispose();
+ });
 });
