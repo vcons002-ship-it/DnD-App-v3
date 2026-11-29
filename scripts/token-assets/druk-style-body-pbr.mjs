@@ -15,8 +15,15 @@
  * Usage:
  *   node scripts/token-assets/druk-style-body-pbr.mjs --characters=varis --varis-refs=rendered --trial-only
  *   node scripts/token-assets/druk-style-body-pbr.mjs --characters=varis --varis-refs=concept --trial-only
- *   node scripts/token-assets/druk-style-body-pbr.mjs --characters=vanec --trial-only
+ *   node scripts/token-assets/druk-style-body-pbr.mjs --characters=vanec --trial-only --vanec-tail-mask=<path>
  *   node scripts/token-assets/druk-style-body-pbr.mjs --install-from=varis=<dir>,vanec=<dir>
+ *
+ * Options / Environment Variables:
+ *   --python=<path>           Python executable for corner mapping (env: HUNYUAN_PYTHON)
+ *   --trial-root=<dir>        Output directory for trials & previews (env: HUNYUAN_TRIAL_ROOT)
+ *   --worker-url=<url>        Hunyuan 2.1 worker HTTP endpoint (env: HUNYUAN_WORKER_URL)
+ *   --vanec-tail-mask=<path>  Grayscale PNG tail mask for Vanec (env: VANEC_TAIL_MASK_PATH)
+ *   --help, -h                Show usage and exit
  */
 
 import assert from 'node:assert/strict';
@@ -42,9 +49,12 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const miniaturesDir = path.join(root, 'client/public/miniatures');
 const threeDir = path.join(root, 'node_modules/three');
 const mapScript = path.join(root, 'scripts/token-assets/map_body_corners.py');
-const HUNYUAN_PYTHON = 'C:\\pinokio\\api\\Hunyuan3D-2.1-WinPortable\\runtime\\Hunyuan3D2_WinPortable\\python_standalone\\python.exe';
-const DEFAULT_TRIAL_ROOT = 'C:/Users/vcons/.gemini/antigravity/brain/8af145fc-b14a-4506-b206-d3da1518c47b/scratch/hunyuan-trials';
-const DEFAULT_WORKER_URL = 'http://127.0.0.1:42006';
+const DEFAULT_PYTHON = process.env.HUNYUAN_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+const DEFAULT_TRIAL_ROOT = process.env.HUNYUAN_TRIAL_ROOT || path.join(os.tmpdir(), 'dnd-hunyuan-trials');
+const DEFAULT_WORKER_URL = process.env.HUNYUAN_WORKER_URL || 'http://127.0.0.1:42006';
+const DEFAULT_VANEC_TAIL_MASK =
+  process.env.VANEC_TAIL_MASK_PATH ||
+  path.join(root, 'assets/miniatures/runtime-provenance/vanec-tail-skin-20261022/root-coverage-02/tail-paint-mask.png');
 
 const CHAR_CONFIG = {
   varis: {
@@ -102,6 +112,7 @@ const writeJson = async (rel, data) => {
 
 function parseArgs(argv) {
   const opts = {
+    help: false,
     characters: ['varis', 'vanec'],
     varisRefs: 'rendered',
     refsOnly: false,
@@ -110,6 +121,8 @@ function parseArgs(argv) {
     installFrom: new Map(),
     trialRoot: DEFAULT_TRIAL_ROOT,
     workerUrl: DEFAULT_WORKER_URL,
+    python: DEFAULT_PYTHON,
+    vanecTailMask: DEFAULT_VANEC_TAIL_MASK,
   };
   const parsePairMap = (raw, targetMap, flagName) => {
     for (const pair of raw.split(',').filter(Boolean)) {
@@ -119,7 +132,9 @@ function parseArgs(argv) {
     }
   };
   for (const arg of argv.slice(2)) {
-    if (arg.startsWith('--characters=')) {
+    if (arg === '--help' || arg === '-h') {
+      opts.help = true;
+    } else if (arg.startsWith('--characters=')) {
       opts.characters = arg.slice('--characters='.length).split(',').filter(Boolean);
     } else if (arg.startsWith('--varis-refs=')) {
       opts.varisRefs = arg.slice('--varis-refs='.length);
@@ -138,6 +153,10 @@ function parseArgs(argv) {
       opts.trialRoot = path.resolve(arg.slice('--trial-root='.length));
     } else if (arg.startsWith('--worker-url=')) {
       opts.workerUrl = arg.slice('--worker-url='.length);
+    } else if (arg.startsWith('--python=')) {
+      opts.python = arg.slice('--python='.length);
+    } else if (arg.startsWith('--vanec-tail-mask=')) {
+      opts.vanecTailMask = path.resolve(arg.slice('--vanec-tail-mask='.length));
     } else {
       throw new Error(`Unknown argument: ${arg}`);
     }
@@ -284,8 +303,6 @@ async function compressHighWithOptionalAnimations(doc, io) {
   };
 }
 
-const VANEC_TAIL_MASK_PATH = 'C:/Users/vcons/DnD-App-v2/assets/miniatures/runtime-provenance/vanec-tail-skin-20261022/root-coverage-02/tail-paint-mask.png';
-
 function clampOrWrapTexCoord(c, size) {
   const u = (c >= -1e-4 && c <= 1 + 1e-4) ? Math.min(1, Math.max(0, c)) : ((c % 1) + 1) % 1;
   return u * (size - 1);
@@ -407,7 +424,7 @@ async function buildMaskedPreservedTexture(origRgba, width, height, uvTris, outW
  * separate preserved base (and Vanec tail) triangles into `work/preserved-*`,
  * and dump exact Float32/Uint32 buffers for cKDTree restoration.
  */
-async function extractTargetBody(doc, cfg, charId, io, workDir) {
+async function extractTargetBody(doc, cfg, charId, io, workDir, vanecTailMaskPath) {
   await fs.mkdir(workDir, { recursive: true });
   const rootNodes = doc.getRoot().listNodes();
   const posList = [];
@@ -420,8 +437,11 @@ async function extractTargetBody(doc, cfg, charId, io, workDir) {
 
   let vanecTailMask = null;
   if (charId === 'vanec') {
-    assert(existsSync(VANEC_TAIL_MASK_PATH), `Missing Vanec tail mask: ${VANEC_TAIL_MASK_PATH}`);
-    vanecTailMask = await sharp(VANEC_TAIL_MASK_PATH).grayscale().raw().toBuffer({ resolveWithObject: true });
+    assert(
+      existsSync(vanecTailMaskPath),
+      `Missing Vanec tail mask (${vanecTailMaskPath}). Pass --vanec-tail-mask=<path> or set VANEC_TAIL_MASK_PATH.`,
+    );
+    vanecTailMask = await sharp(vanecTailMaskPath).grayscale().raw().toBuffer({ resolveWithObject: true });
   }
 
   const m4 = new Matrix4();
@@ -1333,7 +1353,7 @@ async function prepareAlignedConceptRefs(conceptRefsMap, refsDir) {
  * Dump `model.glb` vertex positions & triangle indices, verify exact cKDTree corner matching (<2e-6),
  * calibrate PBR roughness/metallic, pack compact WebP textures, and restore both painted and preserved primitives.
  */
-async function restoreExactGeometryAndPackWebP(charId, paintDir, workDir, io) {
+async function restoreExactGeometryAndPackWebP(charId, paintDir, workDir, io, pythonExe = DEFAULT_PYTHON) {
   const paintGlb = path.join(paintDir, 'model.glb');
   assert(existsSync(paintGlb), `Missing Hunyuan output GLB: ${paintGlb}`);
   const paintDoc = await io.read(paintGlb);
@@ -1355,7 +1375,7 @@ async function restoreExactGeometryAndPackWebP(charId, paintDir, workDir, io) {
   await fs.writeFile(path.join(workDir, 'paint-index.u32'), Buffer.from(new Uint32Array(pIdx).buffer));
 
   // Match every triangle corner in paint/model.glb back to exact source vertex indices (< 2e-6)
-  execFileSync(HUNYUAN_PYTHON, [mapScript, workDir], { stdio: 'inherit' });
+  execFileSync(pythonExe, [mapScript, workDir], { stdio: 'inherit' });
 
   const readTyped = (filePath, Typed) => {
     const b = readFileSync(filePath);
@@ -1694,7 +1714,7 @@ async function runPaintTrial(charId, opts, io) {
   const fullDoc = await io.readBinary(restoredSourceBytes);
 
   await fs.rm(trialDir, { recursive: true, force: true });
-  const { bodyOnlyPath, totalTris } = await extractTargetBody(fullDoc, cfg, charId, io, workDir);
+  const { bodyOnlyPath, totalTris } = await extractTargetBody(fullDoc, cfg, charId, io, workDir, opts.vanecTailMask);
 
   let refPaths;
   if (charId === 'varis' && opts.varisRefs === 'concept') {
@@ -1731,7 +1751,7 @@ async function runPaintTrial(charId, opts, io) {
   assert.equal(paintReceipt.triangles, totalTris);
   console.log(`  Hunyuan 2.1 paint succeeded in ${paintReceipt.seconds}s (peak CUDA ${paintReceipt.peakTorchAllocatedMiB} MiB)`);
 
-  const restoredPartsPath = await restoreExactGeometryAndPackWebP(charId, paintDir, workDir, io);
+  const restoredPartsPath = await restoreExactGeometryAndPackWebP(charId, paintDir, workDir, io, opts.python);
   const restoredPartsDoc = await io.read(restoredPartsPath);
   const assembledDoc = await graftRestoredBodyIntoFullCharacter(fullDoc, restoredPartsDoc, cfg, io);
   const previewGlb = path.join(opts.trialRoot, `${variantTag}-preview.glb`);
@@ -1985,7 +2005,32 @@ async function pruneOrphanTextures(candidatePaths) {
   console.log(`Active shared textures retained: ${active.size} (pruned ${removed} superseded files).`);
 }
 
+function printUsage() {
+  console.log(`Druk-style Hunyuan 2.1 4K PBR body retexturing pipeline for Varis & Vanec.
+
+Usage:
+  node scripts/token-assets/druk-style-body-pbr.mjs [options]
+
+Options:
+  --characters=<csv>         Characters to process (default: varis,vanec)
+  --varis-refs=<mode>        rendered | concept (default: rendered)
+  --refs-only                Render reference views and exit before worker run
+  --trial-only               Run worker + save preview GLBs without installing tiers
+  --repack-from=<map>        Repack trials (e.g. varis=<dir>,vanec=<dir>)
+  --assemble-from=<map>      Assemble preview GLBs from existing trials
+  --install-from=<map>       Install trials across all 4 quality tiers
+  --trial-root=<dir>         Trial output directory (env: HUNYUAN_TRIAL_ROOT, default: ${DEFAULT_TRIAL_ROOT})
+  --worker-url=<url>         Hunyuan worker URL (env: HUNYUAN_WORKER_URL, default: ${DEFAULT_WORKER_URL})
+  --python=<path>            Python executable for corner mapping (env: HUNYUAN_PYTHON, default: ${DEFAULT_PYTHON})
+  --vanec-tail-mask=<path>   Grayscale PNG tail mask for Vanec (env: VANEC_TAIL_MASK_PATH, default: ${DEFAULT_VANEC_TAIL_MASK})
+  --help, -h                 Show this help message and exit`);
+}
+
 const opts = parseArgs(process.argv);
+if (opts.help) {
+  printUsage();
+  process.exit(0);
+}
 const io = await createDeliveryIO();
 
 async function assemblePreviewFromTrial(charId, trialDir, opts, io) {
@@ -2013,7 +2058,7 @@ async function assemblePreviewFromTrial(charId, trialDir, opts, io) {
 
 if (opts.repackFrom && opts.repackFrom.size > 0) {
   for (const [charId, trialDir] of opts.repackFrom.entries()) {
-    await restoreExactGeometryAndPackWebP(charId, path.join(trialDir, 'paint'), path.join(trialDir, 'work'), io);
+    await restoreExactGeometryAndPackWebP(charId, path.join(trialDir, 'paint'), path.join(trialDir, 'work'), io, opts.python);
     await assemblePreviewFromTrial(charId, trialDir, opts, io);
   }
 } else if (opts.assembleFrom && opts.assembleFrom.size > 0) {

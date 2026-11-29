@@ -67,6 +67,7 @@ import type {
 import { playHit, playMiss, playHeal, playSkill } from '../lib/sfx';
 import { safeSetItem } from '../lib/storage';
 import { refreshMiniatureCatalog } from '../lib/miniatures';
+import { installPostJoinEmitGate, type PostJoinEmitGate } from '../lib/socketReconnectQueue';
 import { useGameStore } from '../store/useGameStore';
 
 type TypedSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
@@ -101,6 +102,8 @@ let rollSfxReady = false;
 /** Cosmetic events waiting only for THEIR visible roll's result beat. Never
  *  persisted/replayed; unrelated/manual adjustments bypass this map. */
 const heldHpFx = new Map<string, HpFloater[]>();
+let activeGate: PostJoinEmitGate | null = null;
+const advantageEpoch = new Map<string, number>();
 
 type CombatTargetSelection = {
   attackerTokenId: string;
@@ -579,7 +582,16 @@ export function isRollImpactPending(rollId:string|undefined){
   const current=useStore.getState().rollFx;
   return (current?.rollId===rollId&&!current.impactReady)||queuedRollFx.some(fx=>fx.rollId===rollId);
 }
-export const useStore = create<Store>((set, get) => ({
+export const useStore = create<Store>((set, get) => {
+  const canQueueOrSend = () => {
+    const s = get();
+    return !!s.socket && !!activeGate && s.status !== 'idle' && s.status !== 'error';
+  };
+  const restoreAdvantage = (key: string, value: 'adv' | 'dis', expectedEpoch: number) => {
+    if ((advantageEpoch.get(key) ?? 0) !== expectedEpoch || get().manualAdvantage[key]) return;
+    set((s) => ({ manualAdvantage: { ...s.manualAdvantage, [key]: value } }));
+  };
+  return {
   hiddenRollReview:null,
   hiddenRollSubmitting:false,
   confirmHiddenRoll:(decision)=>{
@@ -749,21 +761,28 @@ export const useStore = create<Store>((set, get) => ({
       return { shareCursor: next };
     }),
   manualAdvantage: {},
-  setManualAdvantage: (key, a) =>
+  setManualAdvantage: (key, a) => {
+    advantageEpoch.set(key, (advantageEpoch.get(key) ?? 0) + 1);
     set((s) => {
       const next = { ...s.manualAdvantage };
       if (a) next[key] = a;
       else delete next[key];
       return { manualAdvantage: next };
-    }),
+    });
+  },
   consumeAdvantage: (key) => {
+    if (!canQueueOrSend()) return undefined;
     const cur = get().manualAdvantage[key];
-    if (cur)
-      set((s) => {
-        const next = { ...s.manualAdvantage };
-        delete next[key];
-        return { manualAdvantage: next };
-      });
+    if (!cur) return undefined;
+    set((s) => {
+      const next = { ...s.manualAdvantage };
+      delete next[key];
+      return { manualAdvantage: next };
+    });
+    if (!get().socket?.connected || get().status !== 'connected') {
+      const epoch = advantageEpoch.get(key) ?? 0;
+      activeGate?.attachPendingRollback(() => restoreAdvantage(key, cur, epoch));
+    }
     return cur;
   },
   weaponAttackOptions: {},
@@ -832,6 +851,7 @@ export const useStore = create<Store>((set, get) => ({
     })),
   clearSaveResolve: () => set({ saveResolve: null }),
   resolveSaveAt: (tokenId) => {
+    if (!canQueueOrSend()) return;
     const arm = get().saveResolve;
     if (!arm) return;
     const apply = get().snapshot?.rollLog.find((roll) => roll.id === arm.rollId)?.apply;
@@ -845,7 +865,11 @@ export const useStore = create<Store>((set, get) => ({
       // armed toggles are consumed from the caster (never from the target).
       const advantage = index === 0 && apply.attack.advantage ? undefined
         : get().consumeAdvantage(apply.attack.attacker.refId);
-      get().socket?.emit('save:resolve', { rollId: arm.rollId, tokenId, advantage, instanceIndex: index });
+      activeGate!.emitWithCallbacks(
+        'save:resolve',
+        [{ rollId: arm.rollId, tokenId, advantage, instanceIndex: index }],
+        {},
+      );
       return; // Completion comes from the authoritative remaining-attack count.
     }
     const darts = apply.darts ?? apply.split?.length ?? 0;
@@ -860,15 +884,27 @@ export const useStore = create<Store>((set, get) => ({
     // this targeting run's remaining budget is used.
     if (arm.splitTotal) {
       const idx = arm.splitUsed ?? 0;
-      get().socket?.emit('save:resolve', { rollId: arm.rollId, tokenId, advantage, instanceIndex: idx });
-      const used = idx + 1;
-      set({ saveResolve: used >= arm.splitTotal ? null : { ...arm, splitUsed: used } });
+      activeGate!.emitWithCallbacks(
+        'save:resolve',
+        [{ rollId: arm.rollId, tokenId, advantage, instanceIndex: idx }],
+        {
+          onFlushed: () => {
+            const cur = get().saveResolve;
+            if (!cur || cur.rollId !== arm.rollId) return;
+            const used = (cur.splitUsed ?? 0) + 1;
+            set({ saveResolve: cur.splitTotal && used >= cur.splitTotal ? null : { ...cur, splitUsed: used } });
+          },
+        },
+      );
       return;
     }
-    get().socket?.emit('save:resolve', { rollId: arm.rollId, tokenId, advantage });
+    activeGate!.emitWithCallbacks('save:resolve', [{ rollId: arm.rollId, tokenId, advantage }], {});
   },
 
   connect: (code, role, dmPassphrase) => {
+    activeGate?.discard(false);
+    activeGate = null;
+    advantageEpoch.clear();
     get().socket?.disconnect();
     // Reset the roll-cue seed so joining a DIFFERENT session treats its first
     // snapshot as a silent backlog (otherwise the new session's newest roll —
@@ -908,9 +944,9 @@ export const useStore = create<Store>((set, get) => ({
       saveResolve: null,
     });
 
-    // Socket.IO auto-reconnects and buffers our outgoing events while offline,
-    // flushing them on reconnect; we re-join on every `connect` so the server
-    // re-attaches role/session (the socket id changes across reconnects).
+    // Socket.IO auto-reconnects; a post-join emit gate holds offline actions
+    // until `'join'` succeeds on each reconnect (the socket id changes across
+    // reconnects) and drops stale ephemeral frames while disconnected.
     const socket: TypedSocket = io({
       transports: ['websocket', 'polling'],
       reconnection: true,
@@ -918,6 +954,10 @@ export const useStore = create<Store>((set, get) => ({
       reconnectionDelay: 500,
       reconnectionDelayMax: 5000,
     });
+    const gate = installPostJoinEmitGate(socket, {
+      onOverflow: () => get().notify('Connection lost — waiting to reconnect…'),
+    });
+    activeGate = gate;
 
     // Explain a newly blocked claimed character once, including a reload while
     // affected. Keep the ids through automatic reconnects and turn snapshots.
@@ -1235,10 +1275,12 @@ export const useStore = create<Store>((set, get) => ({
     );
 
     socket.on('connect', () => {
+      gate.clearTransportBuffer();
       socket.emit(
         'join',
           { sessionCode: code, role, dmPassphrase, playerId: getPlayerId(),stateProtocol:1,renderProtocol:retainedRenderingEnabled()?3:1,legacyRendering:readGraphicsQuality()==='legacy',sprites2d:(()=>{const legacy=readGraphicsQuality()==='legacy',pid=getPlayerId();try{const pc=localStorage.getItem(`dnd.tokenView:${pid}`)==='2d',monster=(localStorage.getItem(`dnd.monsterTokenView:${pid}`)??localStorage.getItem(`dnd.tokenView:${pid}`))==='2d';return{pc:legacy||pc,monster:legacy||monster};}catch{return{pc:legacy,monster:legacy};}})(),serverRendering:readServerRendering(),legacyMotion:true,compactMotion:true,motionEntityRefs:true },
         (ack: JoinAck) => {
+          if (get().socket !== socket) return;
           if (ack.ok) {
             wireSnapshot=null;wireRevision=0;renderSerial++;renderFailures=0;renderPending=false;renderHpQueue.length=0;
             // Seed the roll-cue set from the (re)join snapshot so a roll that
@@ -1252,13 +1294,15 @@ export const useStore = create<Store>((set, get) => ({
             set({ status: 'connected', snapshot: ack.snapshot, error: null, chatAccessToken: ack.chatAccessToken ?? null });
             explainLethargy(ack.snapshot);
             // The server resets the DM's viewed map to the active one on join;
-            // re-assert a staged map so a reconnect doesn't yank the DM back to the
-            // live map (players never stage, so viewMapId is null for them).
+            // re-assert a staged map before flushing queued edits so a reconnect
+            // doesn't yank the DM back to the live map.
             const staged = get().viewMapId;
-            if (staged) socket.emit('map:select', { mapId: staged });
+            if (staged) gate.emitRaw('map:select', { mapId: staged });
+            gate.markJoinedAndFlush();
             // Remember the joined session so a reload/background can auto-rejoin.
             saveSession({ code, role, dmPassphrase });
           } else {
+            gate.discard(true);
             set({ status: 'error', error: ack.error.message, chatAccessToken: null });
             socket.disconnect();
           }
@@ -1269,6 +1313,7 @@ export const useStore = create<Store>((set, get) => ({
     // Keep the last snapshot on screen during a blip; flag reconnecting unless we
     // intentionally left (disconnect()/leave sets status to 'idle' separately).
     socket.on('disconnect', (reason) => {
+      gate.markDisconnected();
       renderSerial++;renderPending=false;renderHpQueue.length=0;
       set({hiddenRollReview:null,hiddenRollSubmitting:false});
       completedLiveTrays.clear();
@@ -1277,24 +1322,27 @@ export const useStore = create<Store>((set, get) => ({
       set((s) => (s.status === 'connected' ? { status: 'reconnecting' } : {}));
     });
 
-    socket.on('connect_error', () =>
-      set((s) =>
-        // The first connect failing is a hard error; later ones are reconnect tries.
-        s.status === 'connecting' ? { status: 'error', error: 'Could not reach the server' } : {},
-      ),
-    );
+    socket.on('connect_error', () => {
+      if (get().status === 'connecting') {
+        gate.discard(true);
+        set({ status: 'error', error: 'Could not reach the server' });
+      }
+    });
 
     set({ socket });
   },
 
   disconnect: () => {
+    activeGate?.discard(false);
+    activeGate = null;
+    advantageEpoch.clear();
     completedLiveTrays.clear();
     clearSavedSession(); // an intentional leave — don't auto-rejoin
     get().socket?.disconnect();
     heldHpFx.clear();set({preparedHpFx:[]});
     clearQueuedHpFx();
     useGameStore.getState().reset();
-    queuedRollFx.length=0;set({ liveDice:null,resolvingDice:null, skippedLiveDiceId:null, socket: null, status: 'idle', snapshot: null, chatAccessToken: null, weaponAttackOptions: {}, rollFx: null, hpFx: [], hurtFx: null });
+    queuedRollFx.length=0;set({ liveDice:null,resolvingDice:null, skippedLiveDiceId:null, socket: null, status: 'idle', snapshot: null, chatAccessToken: null, manualAdvantage: {}, weaponAttackOptions: {}, lastActionUsed: null, rollFx: null, hpFx: [], hurtFx: null });
   },
 
   selectMap: (mapId) => {
@@ -1348,7 +1396,7 @@ export const useStore = create<Store>((set, get) => ({
   previewImport: (sourceCode, mapIds) =>
     new Promise((resolve) => {
       const sock = get().socket;
-      if (!sock) return resolve([]);
+      if (!sock?.connected || get().status !== 'connected') return resolve([]);
       sock.timeout(10000).emit('session:importPreview', { sourceCode, mapIds }, (err: unknown, res: ImportCharConflict[]) =>
         resolve(err || !Array.isArray(res) ? [] : res),
       );
@@ -1423,16 +1471,22 @@ export const useStore = create<Store>((set, get) => ({
   },
   updateCharacter: (payload) => get().socket?.emit('character:update', payload),
   aiFillCharacter: (characterId) => {
-    set({ aiBusy: true, toast: { id: Date.now(), message: '✨ Asking AI…' } });
-    get().socket?.emit('ai:fillCharacter', { characterId });
+    if (!canQueueOrSend()) return;
+    activeGate!.emitWithCallbacks('ai:fillCharacter', [{ characterId }], {
+      onFlushed: () => set({ aiBusy: true, toast: { id: Date.now(), message: '✨ Asking AI…' } }),
+    });
   },
   aiCreateCharacter: (description) => {
-    set({ aiBusy: true, toast: { id: Date.now(), message: '✨ Asking AI…' } });
-    get().socket?.emit('ai:createCharacter', { description });
+    if (!canQueueOrSend()) return;
+    activeGate!.emitWithCallbacks('ai:createCharacter', [{ description }], {
+      onFlushed: () => set({ aiBusy: true, toast: { id: Date.now(), message: '✨ Asking AI…' } }),
+    });
   },
   askAssistant: (question, backend) => {
-    set({ aiBusy: true, assistantThinking: true });
-    get().socket?.emit('assistant:ask', { question, backend });
+    if (!canQueueOrSend()) return;
+    activeGate!.emitWithCallbacks('assistant:ask', [{ question, backend }], {
+      onFlushed: () => set({ aiBusy: true, assistantThinking: true }),
+    });
   },
   assistantThinking: false,
   cancelAssistant: () => {
@@ -1440,12 +1494,16 @@ export const useStore = create<Store>((set, get) => ({
     get().socket?.emit('assistant:cancel');
   },
   requestRecap: () => {
-    set({ aiBusy: true, toast: { id: Date.now(), message: '📜 Writing a recap…' } });
-    get().socket?.emit('assistant:recap');
+    if (!canQueueOrSend()) return;
+    activeGate!.emitWithCallbacks('assistant:recap', [], {
+      onFlushed: () => set({ aiBusy: true, toast: { id: Date.now(), message: '📜 Writing a recap…' } }),
+    });
   },
   speakAs: (tokenId) => {
-    set({ aiBusy: true, toast: { id: Date.now(), message: '💬 Voicing the creature…' } });
-    get().socket?.emit('creature:speak', { tokenId });
+    if (!canQueueOrSend()) return;
+    activeGate!.emitWithCallbacks('creature:speak', [{ tokenId }], {
+      onFlushed: () => set({ aiBusy: true, toast: { id: Date.now(), message: '💬 Voicing the creature…' } }),
+    });
   },
   rulebookView: null,
   openRulebook: (page) => set({ rulebookView: { page } }),
@@ -1618,11 +1676,15 @@ export const useStore = create<Store>((set, get) => ({
         return;
       }
     }
-    if (a) {
-      const cost = inferAbilityActionCost(a);
-      if (cost !== 'other') set((s) => ({ lastActionUsed: { refId: payload.refId, cost, n: (s.lastActionUsed?.n ?? 0) + 1 } }));
-    }
-    get().socket?.emit('ability:roll',payload);
+    if (!canQueueOrSend()) return;
+    const cost = a ? inferAbilityActionCost(a) : 'other';
+    activeGate!.emitWithCallbacks('ability:roll', [payload], {
+      onFlushed: () => {
+        if (cost !== 'other') {
+          set((s) => ({ lastActionUsed: { refId: payload.refId, cost, n: (s.lastActionUsed?.n ?? 0) + 1 } }));
+        }
+      },
+    });
   },
   setAbilityRecharge: (kind, refId, abilityId, spent) => get().socket?.emit('ability:setRecharge', { kind, refId, abilityId, spent }),
   restParty: (kind) => get().socket?.emit('rest:party', { kind }),
@@ -1680,8 +1742,10 @@ export const useStore = create<Store>((set, get) => ({
   createMonster: (input) => get().socket?.emit('monster:create', input),
   updateMonster: (payload) => get().socket?.emit('monster:update', payload),
   aiFillCreature: (monsterId) => {
-    set({ aiBusy: true, toast: { id: Date.now(), message: '✨ Asking AI…' } });
-    get().socket?.emit('ai:fillCreature', { monsterId });
+    if (!canQueueOrSend()) return;
+    activeGate!.emitWithCallbacks('ai:fillCreature', [{ monsterId }], {
+      onFlushed: () => set({ aiBusy: true, toast: { id: Date.now(), message: '✨ Asking AI…' } }),
+    });
   },
   deleteMonster: (monsterId) =>
     get().socket?.emit('monster:delete', { monsterId }),
@@ -1713,12 +1777,16 @@ export const useStore = create<Store>((set, get) => ({
   clearRollLog: () => get().socket?.emit('dice:clearLog'),
   undo: () => get().socket?.emit('session:undo'),
   combatAttack: (payload) => {
+    if (!canQueueOrSend()) return;
     const tok = get().snapshot?.tokens.find((t) => t.id === payload.attackerTokenId);
-    if (tok && !payload.hasteAction) {
-      const cost: ActionType = payload.offhand ? 'bonus' : 'action';
-      set((s) => ({ lastActionUsed: { refId: tok.refId, cost, n: (s.lastActionUsed?.n ?? 0) + 1 } }));
-    }
-    get().socket?.emit('combat:attack', payload);
+    const cost: ActionType | null = tok && !payload.hasteAction ? (payload.offhand ? 'bonus' : 'action') : null;
+    activeGate!.emitWithCallbacks('combat:attack', [payload], {
+      onFlushed: () => {
+        if (tok && cost) {
+          set((s) => ({ lastActionUsed: { refId: tok.refId, cost, n: (s.lastActionUsed?.n ?? 0) + 1 } }));
+        }
+      },
+    });
   },
   repeatSpell: payload=>{
     const view=get().snapshot,caster=payload.kind==='pc'?view?.characters.find(c=>c.id===payload.refId):view?.monsters.find(c=>c.id===payload.refId),fx=caster?.conditions.find(c=>c.id===payload.conditionId)?.combatEffect;
@@ -1740,7 +1808,8 @@ export const useStore = create<Store>((set, get) => ({
   combatSave: (payload) => get().socket?.emit('combat:save', payload),
   setManualDamage: (manual) =>
     get().socket?.emit('session:setManualDamage', { manual }),
-}));
+  };
+});
 
 // Dev-only: expose the store for E2E tests / debugging (stripped from prod builds).
 if ((import.meta as { env?: { DEV?: boolean } }).env?.DEV) {
