@@ -10,7 +10,7 @@
  *      non-Druk characters, and all runtime/quality/battlefield receipts.
  *
  * Usage:
- *   node scripts/token-assets/optimize-druk-textures.mjs
+ *   node scripts/token-assets/optimize-druk-textures.mjs [--force] [--force-reencode]
  */
 
 import assert from 'node:assert/strict';
@@ -27,6 +27,28 @@ import { restoreSharedGlb, sha256, shareGlbTextures, verifySharedDelivery } from
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const miniaturesDir = path.join(root, 'client/public/miniatures');
+
+const force = process.argv.includes('--force');
+const forceReencode = process.argv.includes('--force-reencode');
+
+function isLossyWebp(buf) {
+  if (buf.length < 16) return false;
+  if (buf.subarray(0, 4).toString('ascii') !== 'RIFF' || buf.subarray(8, 12).toString('ascii') !== 'WEBP') {
+    return false;
+  }
+  const firstChunk = buf.subarray(12, 16).toString('ascii');
+  if (firstChunk === 'VP8 ') return true;
+  if (firstChunk !== 'VP8X') return false;
+  let offset = 30;
+  while (offset + 8 <= buf.length) {
+    const tag = buf.subarray(offset, offset + 4).toString('ascii');
+    const size = buf.readUInt32LE(offset + 4);
+    if (tag === 'VP8 ') return true;
+    if (tag === 'VP8L') return false;
+    offset += 8 + size + (size & 1);
+  }
+  return false;
+}
 
 const readJson = (rel) => JSON.parse(readFileSync(path.join(root, rel), 'utf8'));
 const writeJson = async (rel, data) => {
@@ -119,7 +141,30 @@ for (const mat of gltfRoot.listMaterials()) {
   dedupedOcc++;
   console.log(`Deduplicated redundant occlusionTexture on "${mat.getName()}" -> reuses MR texture.`);
 }
-assert.equal(dedupedOcc, 1, `Expected 1 deduplicated occlusion texture, got ${dedupedOcc}`);
+assert(dedupedOcc <= 1, `Expected at most 1 deduplicated occlusion texture, got ${dedupedOcc}`);
+for (const mat of gltfRoot.listMaterials()) {
+  const mrTex = mat.getMetallicRoughnessTexture();
+  const occTex = mat.getOcclusionTexture();
+  if (!mrTex || !occTex || mrTex === occTex) continue;
+  const occUsers = gltfRoot.listMaterials().filter(
+    (other) =>
+      other !== mat &&
+      [
+        other.getBaseColorTexture(),
+        other.getMetallicRoughnessTexture(),
+        other.getNormalTexture(),
+        other.getOcclusionTexture(),
+        other.getEmissiveTexture(),
+      ].includes(occTex),
+  );
+  if (occUsers.length === 0) {
+    const sameR = await verifyPixelIdenticalChannel(Buffer.from(occTex.getImage()), Buffer.from(mrTex.getImage()), 0);
+    assert(!sameR, `Material "${mat.getName()}" still has un-deduplicated redundant occlusionTexture`);
+  }
+}
+if (dedupedOcc === 0) {
+  console.log('Redundant occlusionTexture already deduplicated.');
+}
 
 // 2. Deduplicate byte/pixel-identical normalTexture across the two body PBR materials
 let dedupedNormal = 0;
@@ -145,7 +190,14 @@ if (normA && normB && normA !== normB) {
   dedupedNormal++;
   console.log('Deduplicated identical body PBR normalTexture.');
 }
-assert.equal(dedupedNormal, 1, `Expected 1 deduplicated normal texture, got ${dedupedNormal}`);
+assert(dedupedNormal <= 1, `Expected at most 1 deduplicated normal texture, got ${dedupedNormal}`);
+assert(
+  normA && bodyPbrMats[0].getNormalTexture() === bodyPbrMats[1].getNormalTexture(),
+  'Expected both body PBR materials to share one normalTexture',
+);
+if (dedupedNormal === 0) {
+  console.log('Body PBR normalTexture already deduplicated.');
+}
 assert.equal(gltfRoot.listTextures().length, 27, 'Expected 27 unique textures after deduplication');
 
 // 3. Classify role for each remaining texture and re-encode losslessly-sized or lossy WebP
@@ -165,25 +217,35 @@ for (const mat of gltfRoot.listMaterials()) {
 
 let beforeTexBytes = 0;
 let afterTexBytes = 0;
+let reencodedCount = 0;
 for (const [idx, tex] of gltfRoot.listTextures().entries()) {
   const roles = roleOf.get(tex) || new Set(['albedo']);
   const primaryRole = roles.has('normal') ? 'normal' : roles.has('mr') ? 'mr' : 'albedo';
   const orig = Buffer.from(tex.getImage());
+  const origMime = tex.getMimeType();
   beforeTexBytes += orig.length;
 
-  const opts =
-    primaryRole === 'normal'
-      ? { quality: 95, effort: 6, smartSubsample: true }
-      : primaryRole === 'mr'
-        ? { quality: 92, effort: 6, smartSubsample: true }
-        : { quality: 90, effort: 6, smartSubsample: true };
-
-  const encoded = await sharp(orig).webp(opts).toBuffer();
-  const chosen = encoded.length < orig.length ? encoded : orig;
   const origMeta = await sharp(orig).metadata();
-  const chosenMeta = await sharp(chosen).metadata();
-  assert.equal(chosenMeta.width, origMeta.width);
-  assert.equal(chosenMeta.height, origMeta.height);
+  let chosen = orig;
+  if (forceReencode || !isLossyWebp(orig)) {
+    const opts =
+      primaryRole === 'normal'
+        ? { quality: 95, effort: 6, smartSubsample: true }
+        : primaryRole === 'mr'
+          ? { quality: 92, effort: 6, smartSubsample: true }
+          : { quality: 90, effort: 6, smartSubsample: true };
+
+    const encoded = await sharp(orig).webp(opts).toBuffer();
+    if (encoded.length < orig.length) {
+      chosen = encoded;
+      reencodedCount++;
+    } else if (origMime !== 'image/webp') {
+      reencodedCount++;
+    }
+    const chosenMeta = await sharp(chosen).metadata();
+    assert.equal(chosenMeta.width, origMeta.width);
+    assert.equal(chosenMeta.height, origMeta.height);
+  }
 
   tex.setImage(chosen).setMimeType('image/webp');
   afterTexBytes += chosen.length;
@@ -195,6 +257,17 @@ doc.createExtension(EXTTextureWebP).setRequired(true);
 console.log(
   `Unique texture bytes after dedup + WebP encoding: ${(beforeTexBytes / 1e6).toFixed(2)} MB -> ${(afterTexBytes / 1e6).toFixed(2)} MB (original 29-texture pool was ${( [...oldCandidateTextures].reduce((s, p) => s + readFileSync(p).length, 0) / 1e6 ).toFixed(2)} MB)`,
 );
+
+if (dedupedOcc === 0 && dedupedNormal === 0 && reencodedCount === 0 && !force) {
+  assert.equal(oldEntries.length, 4, 'Expected High, Balanced, Low, and Battlefield druk entries');
+  for (const entry of oldEntries) {
+    verifySharedDelivery(entry, root);
+  }
+  console.log(
+    'Druk is already deduplicated and compact WebP (27 unique textures across 4 verified tiers); nothing to rewrite.',
+  );
+  process.exit(0);
+}
 
 const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'druk-tex-opt-'));
 const tempStandalone = [];

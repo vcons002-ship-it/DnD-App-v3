@@ -50,6 +50,7 @@ import {createMiniatureVisionComposite,type SpellFlash,type VisionCoverFrame} fr
 import {spellLightReach} from './battlefieldLighting';
 import type { MiniatureNameLabel } from './miniatureNameLabels';
 import { prepareMiniatureBase } from './miniatureBaseMaterial';
+import { createSharedGltfTextureCache, type SharedGltfTextureCache } from './sharedGltfTextureCache';
 import { createBattlefieldEnvironment, type EnvironmentPreviewSettings } from './battlefieldEnvironment';
 import {createPreviewGpuTiming} from './previewGpuTiming';
 import {measureMistBody,mistBodyInMap,type MistBody} from './miniatureMistBody';
@@ -243,7 +244,7 @@ type Engine = MiniatureLayerHandle & { sync: (props: Props) => void; dispose: ()
 // Lift illumination above humanoid figures; the fixture remains on the hip.
 const CARRIED_LIGHT_HEIGHT_FT=CARRIED_LANTERN_LIGHT_HEIGHT_FT;
 
-function disposeAsset(gltf: GLTF) {
+function disposeAsset(gltf: GLTF, sharedTextures?: SharedGltfTextureCache) {
   const geometries = new Set<Mesh['geometry']>();
   const materials = new Set<Material>();
   const textures = new Set<Texture>();
@@ -259,9 +260,13 @@ function disposeAsset(gltf: GLTF) {
   materials.forEach((material) => material.dispose());
   textures.forEach((texture) => {
     texture.dispose();
-    // GLTFLoader uses ImageBitmap where available; release that CPU copy too.
-    if (typeof ImageBitmap !== 'undefined' && texture.image instanceof ImageBitmap) texture.image.close();
+    // GLTFLoader uses ImageBitmap where available; release unshared CPU copies
+    // directly while shared textures are ref-counted across loaded LODs.
+    if (!sharedTextures?.isShared(texture) && typeof ImageBitmap !== 'undefined' && texture.image instanceof ImageBitmap) {
+      texture.image.close();
+    }
   });
+  sharedTextures?.releaseAsset(gltf);
 }
 
 function applyFx(instance: Instance, seconds: number) {
@@ -408,7 +413,8 @@ function createEngine(host: HTMLDivElement, initial: Props, report: (ids: string
     throw error;
   }
   let camera: OrthographicCamera | PerspectiveCamera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 1000000);
-  const loader = new GLTFLoader();
+  const sharedTextures = createSharedGltfTextureCache();
+  const loader = new GLTFLoader(sharedTextures.manager);
   if(!meshoptWorkersConfigured){meshoptWorkersConfigured=true;if(typeof Worker!=='undefined'){try{MeshoptDecoder.useWorkers(Math.max(1,Math.min(4,Math.floor(((typeof navigator!=='undefined'?navigator.hardwareConcurrency:4)||4)/2))));}catch{}}}
   loader.setMeshoptDecoder(MeshoptDecoder);
   const assets = new Map<string, Promise<GLTF | null>>();
@@ -479,7 +485,7 @@ function createEngine(host: HTMLDivElement, initial: Props, report: (ids: string
     for(const url of new Set([...playerAssetUrls,...backgroundAssetUrls])){
       if(keep.has(url)||!assets.has(url))continue;
       const promise=assets.get(url)!;assets.delete(url);measurements.delete(url);warmedAssets.delete(url);backgroundAssetUrls.delete(url);
-      void promise.then(asset=>{if(asset)disposeAsset(asset);});
+      void promise.then(asset=>{if(asset)disposeAsset(asset,sharedTextures);});
     }
     setHostData('cachedModelAssets',String(assets.size));
   }
@@ -1354,24 +1360,36 @@ function createEngine(host: HTMLDivElement, initial: Props, report: (ids: string
         }
         return;
       }
-      if (!assets.has(definition.url)) assets.set(definition.url, loader.loadAsync(definition.url).catch(error=>{if(!definition.fallbackUrl)throw error;console.warn('Lighter miniature unavailable; loading original',definition.id);return loader.loadAsync(definition.fallbackUrl);})
-        .then(async gltf => {
-          const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-          gltf.scene.traverse(node => {
-            if (!(node instanceof Mesh)) return;
-            for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
-              if (!material || typeof material !== 'object') continue;
-              for (const value of Object.values(material)) {
-                if (value instanceof Texture && value.anisotropy < maxAniso) {
-                  value.anisotropy = maxAniso;
-                  value.needsUpdate = true;
+      if (!assets.has(definition.url)) {
+        sharedTextures.beginLoad();
+        assets.set(definition.url, loader.loadAsync(definition.url).catch(error=>{if(!definition.fallbackUrl)throw error;console.warn('Lighter miniature unavailable; loading original',definition.id);return loader.loadAsync(definition.fallbackUrl);})
+          .then(async gltf => {
+            const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+            gltf.scene.traverse(node => {
+              if (!(node instanceof Mesh)) return;
+              for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+                if (!material || typeof material !== 'object') continue;
+                for (const value of Object.values(material)) {
+                  if (value instanceof Texture && value.anisotropy < maxAniso) {
+                    value.anisotropy = maxAniso;
+                    if (sharedTextures.isShared(value)) value.version = Math.max(1, value.version) + 1;
+                    else value.needsUpdate = true;
+                  }
                 }
               }
+            });
+            try {
+              const prepared = await prepareMiniatureBase(gltf, definition, maxAniso);
+              sharedTextures.retainAsset(prepared);
+              return prepared;
+            } catch (error) {
+              console.warn('Miniature base texture unavailable', error);
+              sharedTextures.retainAsset(gltf);
+              return gltf;
             }
-          });
-          try { return await prepareMiniatureBase(gltf, definition, maxAniso); }
-          catch (error) { console.warn('Miniature base texture unavailable', error); return gltf; }
-        }).catch(() => { failedAssets.add(definition.url); if (!disposed) invalidate(); return null; }));
+          }).catch(() => { failedAssets.add(definition.url); if (!disposed) invalidate(); return null; })
+          .finally(() => { sharedTextures.endLoad(); }));
+      }
       if (definition.fxUrl && !manifests.has(definition.fxUrl)) {
         manifests.set(definition.fxUrl, fetch(definition.fxUrl, { signal: abort.signal })
           .then(async (response) => response.ok ? await response.json() as FxManifest : null).catch(() => null));
@@ -1921,8 +1939,9 @@ function createEngine(host: HTMLDivElement, initial: Props, report: (ids: string
     unsubscribeStore();
     [...instances.keys()].forEach(removeInstance);
     preparedInstances.forEach(disposeInstance);preparedInstances.clear();wantedModels.clear();
-    assets.forEach((promise) => { void promise.then((asset) => { if (asset) disposeAsset(asset); }); });
+    assets.forEach((promise) => { void promise.then((asset) => { if (asset) disposeAsset(asset, sharedTextures); }); });
     assets.clear(); manifests.clear(); loading.clear(); moves.clear();
+    sharedTextures.dispose();
     shaderWarmup.dispose();
     raisedStudy?.dispose();
     archArtStudy?.dispose();
