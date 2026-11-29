@@ -2,7 +2,8 @@
  * free-text class name never supplies an inferred split.
  * Sources: the official 2024 Free Rules' Multiclassing and each class's
  * "As a Multiclass Character" section. */
-import { CORE_CLASSES_2024, classProgression2024, resolveProgressionClass, type CoreClass } from './characterProgression.js';
+import { CORE_CLASSES_2024, type CoreClass } from './coreClasses.js';
+import { classProgression2024, resolveProgressionClass } from './characterProgression.js';
 import { slotReference2024 } from './resourceDisplay.js';
 import { SKILLS, proficiencyBonus, type AbilityKey } from './skills.js';
 

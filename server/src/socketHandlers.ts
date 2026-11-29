@@ -22,7 +22,8 @@ import {repeatSpell,summonSpiritualWeapon,spiritualWeaponPlacementError,spiritua
 import {castDispelMagic,dispelTargetError} from './dispelMagic.js';
 import {advancedSpell} from '../../shared/advancedSpells.js';
 import {castInvisibility,invisibilityError,breakInvisibility,spikeConditions} from './advancedSpells.js';
-import {deferCast,getHeldCast,heldCasts,finishHeldCast,counterspellChoice} from './counterspell.js';
+import {deferCast,getHeldCast,heldCasts,finishHeldCast,pruneExpiredHeldCasts,counterspellChoice} from './counterspell.js';
+import {tokensWithin5ft} from '../../shared/distance.js';
 import type {AbilityRollPayload} from '../../shared/types.js';
 import {isCommandSpell,commandWord,isStandardCommand,activeCommand} from '../../shared/commandSpell.js';
 import {castCommand,resolveCommandInstruction} from './commandSpell.js';
@@ -414,7 +415,18 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
     const commandDispatch=new Map<string,(...args:unknown[])=>void>();
     const domainHandlers=new Map<string,(payload:any)=>unknown>();
     const scheduleCastTimeout=(held:NonNullable<ReturnType<typeof deferCast>>)=>afterRollCommit(()=>{
-      const timer=setTimeout(()=>commandDispatch.get('spell:counterspell')?.({castId:held.id,continueCast:true}),Math.max(0,held.expiresAt-Date.now())+150);timer.unref();
+      const timer=setTimeout(()=>{
+        const current=getHeldCast(held.sessionId,held.id);
+        if(!current)return;
+        if(sessionId()===held.sessionId){
+          commandDispatch.get('spell:counterspell')?.({castId:held.id,continueCast:true});
+        }else{
+          // Caster's original socket disconnected before expiry: release the hold so the character is not permanently locked.
+          finishHeldCast(current);
+          broadcastSnapshots(io,held.sessionId);
+        }
+      },Math.max(0,held.expiresAt-Date.now())+150);
+      timer.unref();
     });
     const liveEvents=new Set(['spell:counterspell','spell:shield','spell:repeat','dice:roll','ability:roll','death:roll','skill:roll','save:roll','check:roll','save:resolve','combat:attack','combat:damage','combat:smite','combat:maneuver','combat:hitFeature','combat:orbLeap','combat:triggeredSpell','combat:riposte','combat:save','trap:disarm','object:interact','item:use','hitDice:spend','character:levelRollHp','initiative:start','initiative:rollMine','initiative:rollAll','initiative:rollMissing','initiative:next','initiative:endTurn']);
     liveEvents.add('character:rollStats');
@@ -1248,7 +1260,7 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
       if(getMap(moving.mapId)?.walls?.some(w=>w.tokenId===moving.id))return;
       const spectral=spiritualWeaponOwner(moving);
       if(spectral){
-        if(!isDm()&&(!ownsCreature(spectral.kind,spectral.caster.id)||moving.isHidden))return;
+        if(!isDm()&&(!ownsCreature(spectral.kind,spectral.caster.id)||moving.isHidden||moving.mapId!==getActiveMapId(sessionId()!)))return;
         const blocked=spellActionBlockMessage(spectral.caster,{inCombat:!!getSessionById(spectral.caster.sessionId)?.combatRound});
         const result=blocked?{error:blocked}:moveSpiritualWeapon(moving,x,y);
         if(result.error){socket.emit('notice',{message:result.error});sendSnapshot(io,socket.id);return;}
@@ -1274,6 +1286,7 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
         const allowed =
           !!t &&
           !t.isHidden &&
+          t.mapId === getActiveMapId(sessionId()!) &&
           (t.kind !== 'monster' || (!!m && m.disposition === 'friendly' && !m.objectKind));
         if (!allowed) {
           // The client optimistically moved the token (Konva) but the move is
@@ -1301,13 +1314,13 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
       if (!t||getMap(t.mapId)?.sessionId!==sid) return;
       const spectral=spiritualWeaponOwner(t);
       if(spectral){
-        if(!isDm()&&(!ownsCreature(spectral.kind,spectral.caster.id)||t.isHidden))return;
+        if(!isDm()&&(!ownsCreature(spectral.kind,spectral.caster.id)||t.isHidden||t.mapId!==getActiveMapId(sid)))return;
         if(spellActionBlock(spectral.caster))return;
         const result=moveSpiritualWeapon(t,x,y,true);
         if(result.point)broadcastTokenDrag(io,sid,socket.id,t,result.point.x,result.point.y);return;
       }
       if (!isDm()) {
-        if (t.isHidden) return;
+        if (t.isHidden || t.mapId !== getActiveMapId(sid)) return;
         const creature=t.kind==='pc'?getCharacter(t.refId):getMonster(t.refId);
         const command=creature&&activeCommand(creature);
         const commandMoves=command&&!command.combatEffect!.commandResolved&&['Approach','Flee'].includes(command.combatEffect!.commandWord!);
@@ -1465,7 +1478,28 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
       if (!sessionId() || !canEditCreature(kind, refId)) return;
       const linked=kind==='monster'&&condition.label.toLowerCase()==='open'?linkedWallDoor(refId):undefined;
       if(linked){const error=setWallDoor(sessionId()!,linked.map.id,linked.door.id,true);if(error)socket.emit('notice',{message:error});else afterChange();return;}
-      const full: Condition = { id: newId(), ...condition };
+      let sanitized = condition;
+      if (!isDm() && condition.combatEffect) {
+        const allowShield =
+          condition.label.trim().toLowerCase() === 'shield' &&
+          condition.combatEffect.spell?.trim().toLowerCase() === 'shield';
+        if (allowShield) {
+          sanitized = {
+            ...condition,
+            combatEffect: {
+              casterKind: kind,
+              casterId: refId,
+              spell: 'Shield',
+              castLevel: 1,
+              untilCasterTurn: true,
+            },
+          };
+        } else {
+          const { combatEffect: _ignored, ...rest } = condition;
+          sanitized = rest;
+        }
+      }
+      const full: Condition = { id: newId(), ...sanitized };
       setCondition(kind, refId, full);
       afterChange();
     });
@@ -1837,6 +1871,40 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
       afterChange();
     });
 
+    const canReachVisibleObject = (monsterId: string, characterId: string | undefined, allowUnplaced: boolean): boolean => {
+      if (isDm()) return true;
+      const conn = commandConnection();
+      if (!conn) return false;
+      const activeMapId = getActiveMapId(conn.sessionId);
+      const map = activeMapId ? getMap(activeMapId) : undefined;
+      const placedAny = listMaps(conn.sessionId).some((m) =>
+        listTokens(m.id).some((t) => t.kind === 'monster' && t.refId === monsterId),
+      );
+      if (!placedAny) return allowUnplaced;
+      if (!map) return false;
+      const snapshot = buildSnapshot(conn.sessionId, 'player', conn.viewMapId, commandSocketId(), conn.playerId);
+      const objTokens = listTokens(map.id).filter(
+        (t) =>
+          t.kind === 'monster' &&
+          t.refId === monsterId &&
+          !t.isHidden &&
+          !!snapshot?.tokens.some(
+            (st) =>
+              st.id === t.id &&
+              !st.sharedSightOnly &&
+              !st.partiallyRevealed &&
+              fogVisionContainsToken(snapshot.playerVision, t.x, t.y, tokenRadiusPx(t, snapshot.map), usesTokenVision(snapshot.map)),
+          ),
+      );
+      if (!objTokens.length) return false;
+      const pcTokens = listTokens(map.id).filter(
+        (t) => t.kind === 'pc' && !t.isHidden && ownsCharacter(t.refId) && (!characterId || t.refId === characterId),
+      );
+      return pcTokens.some((pc) =>
+        objTokens.some((obj) => tokensWithin5ft(pc, obj, map) && hasLineOfSight(pc, obj, map.walls)),
+      );
+    };
+
     on('loot:take', ({ monsterId, characterId, itemId, gold, all }) => {
       const sid = sessionId();
       if (!sid || !monsterInSession(monsterId, sid)) return; // this session only
@@ -1845,6 +1913,7 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
       // a container/corpse whose contents are actually revealed to them.
       if (!m || !ownsCharacter(characterId)) return;
       if (!isDm() && !lootVisibleToPlayers(m)) return;
+      if (!canReachVisibleObject(monsterId, characterId, true)) return;
       takeLoot(monsterId, characterId, { itemId, gold, all });
       afterChange();
     });
@@ -1856,7 +1925,8 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
       if (!sid || !ownsCharacter(characterId)) return;
       const trap = getMonster(monsterId);
       const c = getCharacter(characterId);
-      if (!trap || trap.objectKind !== 'trap' || !c) return;
+      if (!trap || trap.sessionId !== sid || trap.objectKind !== 'trap' || !c) return;
+      if (!canReachVisibleObject(monsterId, characterId, false)) return;
       const adv = advantage === 'adv' || advantage === 'dis' ? advantage : undefined;
       const { success } = resolveTrapDisarm(
         sid,
@@ -1893,6 +1963,7 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
         if(error)socket.emit('notice',{message:error});else afterChange();
         return;
       }
+      if (!linked && !canReachVisibleObject(monsterId, characterId, false)) return;
       const has = (label: string) =>
         obj.conditions.find((c) => c.label.toLowerCase() === label.toLowerCase());
       const locked = has('locked');
@@ -2029,6 +2100,7 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
       if(!selectedAbility)return;
       const advanced=advancedSpell(selectedAbility);
       if(advanced==='counterspell'){socket.emit('notice',{message:'Counterspell is offered when a visible opponent starts casting within 60 ft.'});return;}
+      pruneExpiredHeldCasts(sid);
       if(!resumedCastId&&heldCasts(sid).some(c=>c.payload.kind===kind&&c.payload.refId===refId)){socket.emit('notice',{message:'Your previous spell is waiting for a Counterspell reaction.'});return;}
       const requestedSlot=kind==='pc'?(selectedAbility.level??0)>0?selectSpellSlot(getCharacter(refId)!,cast??selectedAbility.level!,slotPool):undefined:undefined;
       if(advanced&&(selectedAbility.level??0)>0&&kind==='pc'&&!requestedSlot?.remaining){socket.emit('notice',{message:`No spell slot available for ${selectedAbility.name}.`});return;}

@@ -69,8 +69,8 @@ export function DmPanel({ snapshot, pending, onPickSpawn, section }: Props) {
   // Debounced SRD search as the DM types a monster name.
   useEffect(() => {
     const t = setTimeout(() => {
-      fetch(`/api/creatures?q=${encodeURIComponent(monName)}`)
-        .then((r) => r.json())
+      apiFetch(`/api/creatures?q=${encodeURIComponent(monName)}`)
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error('forbidden'))))
         .then((d) => {
           setSuggest(d.results ?? []);
           setAiAvailable(!!d.aiAvailable);

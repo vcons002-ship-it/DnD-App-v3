@@ -39,11 +39,16 @@ export const test=base.extend<{slowBudget:void},{skipRenderingChoice:boolean}>({
  // Every context a spec opens (the default one and `browser.newContext()`
  // alike) gets the WebGL switch before any page script runs.
  browser:async({browser,skipRenderingChoice},use)=>{
+  const original=browser.newContext;
   if(webglDisabled||skipRenderingChoice){
-   const newContext=browser.newContext.bind(browser);
+   const newContext=original.bind(browser);
    browser.newContext=(async(options?:Parameters<typeof newContext>[0])=>{const context=await newContext(options);if(webglDisabled)await context.addInitScript(disableWebgl);if(skipRenderingChoice)await context.addInitScript(()=>sessionStorage.setItem('dnd.rendering-started','1'));return context;}) as typeof browser.newContext;
   }
-  await use(browser);
+  try{
+   await use(browser);
+  }finally{
+   browser.newContext=original;
+  }
  },
  slowBudget:[async({},use,testInfo)=>{
   if(softwareGl){

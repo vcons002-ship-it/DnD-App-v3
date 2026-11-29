@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { apiFetch } from '../lib/api';
 import { useStore } from '../state/socket';
 
 type Chunk = { title: string; text: string; page?: number; pageEnd?: number };
@@ -18,8 +19,8 @@ export function RulebookViewer() {
 
   useEffect(() => {
     if (!open || doc) return;
-    fetch('/api/rulebook/content')
-      .then((r) => r.json())
+    apiFetch('/api/rulebook/content')
+      .then((r) => (r.ok ? r.json() : null))
       .then((d) => setDoc(d))
       .catch(() => setDoc(null));
   }, [open, doc]);

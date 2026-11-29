@@ -20,6 +20,7 @@ export type MiniatureDefinition = {
   fxUrl?: string;
   baseTextureUrl?: string;
   fallbackUrl?: string;
+  coarseUrl?: string;
   highDetail?: MiniatureDetailAsset;
   balancedDetail?: MiniatureDetailAsset;
 };
@@ -42,10 +43,12 @@ export function miniatureForLod(model:MiniatureDefinition,level:MiniatureLod,qua
   if(model.highDetail){
     // Only two files per mode: the coarse model and that mode's close-up.
     // Creatures have High only; generated heroes also retain a Balanced tier.
+    const baseUrl=model.coarseUrl??model.url;
     const high=level==='high'&&(!quality||miniatureLodPair(quality).near==='high');
     const balanced=level==='balanced'&&(!quality||miniatureLodPair(quality).near==='balanced');
     const detail=high?model.highDetail:balanced?model.balancedDetail:undefined;
-    return detail?{...model,url:detail.url,fallbackUrl:model.url}:model;
+    if(detail)return {...model,url:detail.url,fallbackUrl:baseUrl,coarseUrl:baseUrl};
+    return baseUrl===model.url?model:{...model,url:baseUrl,fallbackUrl:undefined,coarseUrl:baseUrl};
   }
   if(!model.url.startsWith('/miniatures/')||!battlefieldModels.has(model.id))return model;
   const selected=level==='battlefield'?battlefieldModels.get(model.id)!:level==='high'?MINIATURES[model.id]:qualityModels.get(`${model.id}:${level}`)??model;

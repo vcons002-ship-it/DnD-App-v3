@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { apiFetch } from '../lib/api';
 import { useStore } from '../state/socket';
 import type {
   ImportCharConflict,
@@ -32,8 +33,7 @@ export function ImportMapsDialog({ onClose }: { onClose: () => void }) {
   // All saved sessions, so the DM can pick one instead of typing its code.
   // The directory is DM-gated now, so send the DM secret the DM logged in with.
   useEffect(() => {
-    const pass = useStore.getState().dmPassphrase;
-    fetch('/api/sessions', { headers: pass ? { 'x-dm-passphrase': pass } : undefined })
+    apiFetch('/api/sessions')
       .then((r) => (r.ok ? r.json() : []))
       .then((d: SessionSummary[]) => setSessions(Array.isArray(d) ? d : []))
       .catch(() => setSessions([]));
@@ -47,7 +47,7 @@ export function ImportMapsDialog({ onClose }: { onClose: () => void }) {
     setMaps(null);
     setPicked(new Set());
     try {
-      const res = await fetch(`/api/sessions/${c}/maps`);
+      const res = await apiFetch(`/api/sessions/${c}/maps`);
       const data: SrcMap[] = await res.json().catch(() => []);
       if (!res.ok || !Array.isArray(data) || data.length === 0) {
         setErr('No maps found for that code.');

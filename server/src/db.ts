@@ -259,6 +259,13 @@ db.exec(`CREATE TABLE IF NOT EXISTS rendering_policies (
  PRIMARY KEY(session_id,scope,target_id)
 )`);
 
+// Remove orphaned map-scoped rows left behind by pre-fix map deletions.
+db.exec(`
+ DELETE FROM measurements WHERE map_id NOT IN (SELECT id FROM maps);
+ DELETE FROM annotations WHERE map_id NOT IN (SELECT id FROM maps);
+ DELETE FROM map_images WHERE map_id NOT IN (SELECT id FROM maps);
+`);
+
 /** Read an app-wide meta value (one-time flags, etc.), or undefined if unset. */
 export function getMeta(key: string): string | undefined {
   return (

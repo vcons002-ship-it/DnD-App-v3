@@ -156,19 +156,30 @@ function inlineUploads(scan: string, assets: Record<string, string>, warnings: s
   return total;
 }
 
+const ALLOWED_BACKUP_EXT = new Set([
+  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif', '.mp4', '.webm',
+]);
+
 /** Write inlined assets under fresh filenames; returns old path -> new path and
  *  the bytes written (which count toward the import's capacity cap). */
-function restoreUploads(assets: Record<string, string> | undefined): { pathMap: Map<string, string>; bytes: number } {
+function restoreUploads(
+  assets: Record<string, string> | undefined,
+  writtenFiles: string[] = [],
+): { pathMap: Map<string, string>; bytes: number } {
   const pathMap = new Map<string, string>();
   let totalAssetBytes = 0;
   for (const [file, b64] of Object.entries(assets ?? {})) {
     if (!safeUploadName(file)) continue;
-    const ext = path.extname(file) || '.png';
+    let ext = path.extname(file).toLowerCase();
+    if (ext === '.jpe') ext = '.jpg';
+    if (!ALLOWED_BACKUP_EXT.has(ext)) ext = '.png';
     const newFile = `${newId()}${ext}`;
     const bytes = Buffer.from(b64, 'base64');
     totalAssetBytes += bytes.length;
     if (totalAssetBytes > MAX_ASSET_BYTES) throw new Error('Backup image capacity exceeded.');
-    fs.writeFileSync(path.join(config.uploadsDir, newFile), bytes);
+    const outPath = path.join(config.uploadsDir, newFile);
+    fs.writeFileSync(outPath, bytes);
+    writtenFiles.push(outPath);
     pathMap.set(`/uploads/${file}`, `/uploads/${newFile}`);
   }
   return { pathMap, bytes: totalAssetBytes };
@@ -226,12 +237,12 @@ function pickCode(custom?: string): string {
  * Atomic: any failure rolls the whole thing back and touches no other session.
  */
 const importSessionRows = db.transaction(
-  (bundle: SessionBundle, customCode: string | undefined, writtenPrivateFiles: string[]): { code: string; name: string } => {
+  (bundle: SessionBundle, customCode: string | undefined, writtenPrivateFiles: string[], writtenUploadFiles: string[]): { code: string; name: string } => {
     if (!bundle || bundle.version !== 1 || !bundle.session)
       throw new Error('Unrecognized or corrupt backup file.');
 
     // 1. Write each inlined asset under a fresh filename; map old path -> new.
-    const restored = restoreUploads(bundle.assets);
+    const restored = restoreUploads(bundle.assets, writtenUploadFiles);
     const pathMap = restored.pathMap;
     let totalAssetBytes = restored.bytes;
 
@@ -353,25 +364,34 @@ const importSessionRows = db.transaction(
         insertRow(table,explored,{map_id:map,...(character?{character_id:character}:{}),token_memory:JSON.stringify(remapped)});
       }
     }
-    for (const r of data.measurements)
+    for (const r of data.measurements) {
+      const map = newRef(r.map_id, mapIds);
+      if (!map) continue;
       insertRow('measurements', r, {
         id: newId(),
         session_id: sid,
-        map_id: newRef(r.map_id, mapIds),
+        map_id: map,
         token_id: newRef(r.token_id, tokIds),
       });
-    for (const r of data.annotations)
+    }
+    for (const r of data.annotations) {
+      const map = newRef(r.map_id, mapIds);
+      if (!map) continue;
       insertRow('annotations', r, {
         id: newId(),
         session_id: sid,
-        map_id: newRef(r.map_id, mapIds),
+        map_id: map,
       });
-    for (const r of data.mapImages)
+    }
+    for (const r of data.mapImages) {
+      const map = newRef(r.map_id, mapIds);
+      if (!map) continue;
       insertRow('map_images', r, {
         id: newId(),
         session_id: sid,
-        map_id: newRef(r.map_id, mapIds),
+        map_id: map,
       });
+    }
     for (const r of data.rollLog)
       insertRow('roll_log', r, { id: newId(), session_id: sid });
     for (const r of data.chat) {
@@ -417,13 +437,14 @@ const importSessionRows = db.transaction(
   },
 );
 
-/** Database rollback also removes any private files created by a failed import. */
+/** Database rollback also removes any files created by a failed import. */
 export function importSession(bundle: SessionBundle, customCode?: string): { code: string; name: string } {
   const writtenPrivateFiles: string[] = [];
+  const writtenUploadFiles: string[] = [];
   try {
-    return importSessionRows(bundle, customCode, writtenPrivateFiles);
+    return importSessionRows(bundle, customCode, writtenPrivateFiles, writtenUploadFiles);
   } catch (error) {
-    for (const file of writtenPrivateFiles) {
+    for (const file of [...writtenPrivateFiles, ...writtenUploadFiles]) {
       try { fs.unlinkSync(file); } catch { /* preserve the original restore error */ }
     }
     throw error;
@@ -482,15 +503,15 @@ export function exportLibrary(): LibraryBundle {
  * entry whose name already exists is SKIPPED, so restoring never clobbers what
  * the DM has now; `replace` overwrites those instead (keeping their id).
  */
-export const importLibrary = db.transaction(
-  (bundle: LibraryBundle, opts: { replace?: boolean } = {}): LibraryImportResult => {
+const importLibraryRows = db.transaction(
+  (bundle: LibraryBundle, opts: { replace?: boolean }, writtenUploadFiles: string[]): LibraryImportResult => {
     if (!isLibraryBundle(bundle) || bundle.version !== 1)
       throw new Error('Unrecognized or corrupt library backup file.');
     for (const section of Object.keys(LIBRARY_TABLES) as LibrarySection[])
       if (bundle[section] !== undefined && !Array.isArray(bundle[section]))
         throw new Error('Unrecognized or corrupt library backup file.');
 
-    const { pathMap } = restoreUploads(bundle.assets);
+    const { pathMap } = restoreUploads(bundle.assets, writtenUploadFiles);
     const data = rewriteUploadPaths(
       { creatures: bundle.creatures ?? [], characters: bundle.characters ?? [], items: bundle.items ?? [] },
       pathMap,
@@ -519,3 +540,15 @@ export const importLibrary = db.transaction(
     return result;
   },
 );
+
+export function importLibrary(bundle: LibraryBundle, opts: { replace?: boolean } = {}): LibraryImportResult {
+  const writtenUploadFiles: string[] = [];
+  try {
+    return importLibraryRows(bundle, opts, writtenUploadFiles);
+  } catch (error) {
+    for (const file of writtenUploadFiles) {
+      try { fs.unlinkSync(file); } catch { /* preserve the original restore error */ }
+    }
+    throw error;
+  }
+}

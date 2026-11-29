@@ -99,3 +99,16 @@ it.each(['hero-quality-test','druk'])('routes generated character %s to its own 
     expect(resolveMiniature('Test','pc',{modelType:model.id})!.highDetail).toBeUndefined();
   }finally{vi.unstubAllGlobals();}
 });
+it('keeps miniatureForLod idempotent when downgrading an already-resolved high or balanced variant',()=>{
+  const detail=(tier:string,triangles:number)=>({url:`/uploads/miniatures/hero-${tier}.glb`,bytes:5000000,triangles,sha256:'a'.repeat(64)});
+  const model={id:'idempotent-hero',url:'/uploads/miniatures/hero-standard.glb',baseCenter:[0,0,0] as [number,number,number],baseDiameter:1,highDetail:detail('high',120256),balancedDetail:detail('balanced',60256)};
+  const resolvedHigh=miniatureForLod(model,'high','high');
+  expect(resolvedHigh.url).toBe('/uploads/miniatures/hero-high.glb');
+  expect(resolvedHigh.fallbackUrl).toBe('/uploads/miniatures/hero-standard.glb');
+  const downgradedLow=miniatureForLod(resolvedHigh,'low','low');
+  expect(downgradedLow.url).toBe('/uploads/miniatures/hero-standard.glb');
+  expect(downgradedLow.fallbackUrl).toBeUndefined();
+  const switchedBalanced=miniatureForLod(resolvedHigh,'balanced','balanced');
+  expect(switchedBalanced.url).toBe('/uploads/miniatures/hero-balanced.glb');
+  expect(switchedBalanced.fallbackUrl).toBe('/uploads/miniatures/hero-standard.glb');
+});

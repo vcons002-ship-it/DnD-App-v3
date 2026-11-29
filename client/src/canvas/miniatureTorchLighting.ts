@@ -8,7 +8,7 @@ import {createLightSightCache} from '../../../shared/lightSightCache';
 const EMPTY_WALLS:readonly MapWall[]=[];
 const TORCH_DATA_WIDTH=19;
 export type MiniatureLightMode='directional'|'spells-ground'|'ground';
-type GroundField={torchField:{value:Texture};torchBounds:{value:Vector4}};
+type GroundField={torchField:{value:Texture};torchBounds:{value:Vector4};torchFieldScale?:{value:number}};
 // Valid sampler while no environment is mounted or the shared-sight pass is unlit.
 const emptyGroundField=new DataTexture(new Uint8Array(4),1,1);emptyGroundField.needsUpdate=true;
 export type TorchLight = {id:string;x:number;y:number;height:number;fixtureX?:number;fixtureY?:number;fixtureHeight?:number;radius:number;strength:number;nominalRadius?:number;nominalStrength?:number;color:Vector3;visibleTorch:boolean;fixture?:'torch'|'lantern';carried?:boolean;facing?:number;shadowSlot?:number;transient?:boolean;
@@ -22,7 +22,7 @@ export function createMiniatureTorchLighting(shadowUniforms:ReturnType<typeof cr
   torchDataTexture.minFilter=torchDataTexture.magFilter=NearestFilter;
   torchDataTexture.needsUpdate=true;
   const shaderUniforms={...shadowUniforms,torchData:{value:torchDataTexture as Texture},torchDataRow:{value:0},torchDataRows:{value:1},
-    torchGroundEnabled:{value:0},torchGroundField:{value:emptyGroundField as Texture},torchGroundBounds:{value:new Vector4()},torchGroundPoint:{value:new Vector2()}};
+    torchGroundEnabled:{value:0},torchGroundField:{value:emptyGroundField as Texture},torchGroundBounds:{value:new Vector4()},torchGroundPoint:{value:new Vector2()},torchFieldScale:{value:1}};
   const uniforms={...shaderUniforms,torchShadowSlots:{value:Array<number>(8).fill(-1)},darkvisionDetail:{value:0},torchCount:{value:0},torchPositions:{value:Array.from({length:8},()=>new Vector4())},torchColors:{value:Array.from({length:8},()=>new Vector3())}};
   const writeTorchData=()=>{
     let dirty=false;
@@ -47,7 +47,7 @@ export function createMiniatureTorchLighting(shadowUniforms:ReturnType<typeof cr
     material.onBeforeCompile=function(shader,renderer){
       previous.call(this,shader,renderer);Object.assign(shader.uniforms,shaderUniforms);
       shader.vertexShader=`varying vec3 torchWorldPosition;varying vec3 torchGroundRadiance;
-        uniform float torchGroundEnabled;uniform sampler2D torchGroundField;uniform vec4 torchGroundBounds;uniform vec2 torchGroundPoint;\n`+shader.vertexShader;
+        uniform float torchGroundEnabled;uniform sampler2D torchGroundField;uniform vec4 torchGroundBounds;uniform vec2 torchGroundPoint;uniform float torchFieldScale;\n`+shader.vertexShader;
       shader.vertexShader=shader.vertexShader.replace('#include <worldpos_vertex>',`#include <worldpos_vertex>
         vec4 torchWorld=vec4(transformed,1.);
         #ifdef USE_INSTANCING
@@ -60,7 +60,7 @@ export function createMiniatureTorchLighting(shadowUniforms:ReturnType<typeof cr
         torchGroundRadiance=vec3(0.);
         if(torchGroundEnabled>.5){
           vec2 groundUv=(groundPoint-torchGroundBounds.xy)/max(torchGroundBounds.zw,vec2(.001));
-          if(all(greaterThanEqual(groundUv,vec2(0.)))&&all(lessThanEqual(groundUv,vec2(1.)))){vec4 groundSample=texture2D(torchGroundField,groundUv);float groundStrength=max(groundSample.r,max(groundSample.g,groundSample.b));torchGroundRadiance=groundStrength>.0001?groundSample.rgb*((groundStrength+groundSample.a)/groundStrength):groundSample.rgb;}
+          if(all(greaterThanEqual(groundUv,vec2(0.)))&&all(lessThanEqual(groundUv,vec2(1.)))){vec4 groundSample=texture2D(torchGroundField,groundUv)*torchFieldScale;float groundStrength=max(groundSample.r,max(groundSample.g,groundSample.b));torchGroundRadiance=groundStrength>.0001?groundSample.rgb*((groundStrength+groundSample.a)/groundStrength):groundSample.rgb;}
         }`);
       shader.fragmentShader=localShadowGlsl+lightFalloffGlsl+`varying vec3 torchWorldPosition; varying vec3 torchGroundRadiance; uniform sampler2D torchData; uniform float torchDataRow; uniform float torchDataRows;
         vec4 torchDataTexel(float col){return texture2D(torchData,vec2((col+.5)/${TORCH_DATA_WIDTH}.,(torchDataRow+.5)/torchDataRows));}\n`+shader.fragmentShader;
@@ -98,11 +98,12 @@ export function createMiniatureTorchLighting(shadowUniforms:ReturnType<typeof cr
         outgoingLight+=vec3(detail*darkvisionDetailVal*(1.-lightColorCoverage(darkvisionLight)));
         #include <opaque_fragment>`);
     };
-    material.customProgramCacheKey=()=>cache+'-nearby-torches-v14-atlas';
+    material.customProgramCacheKey=()=>cache+'-nearby-torches-v15-atlas';
   },update(lights:readonly TorchLight[],root:Group,_camera:Camera,darkvision=false,walls:readonly MapWall[]=EMPTY_WALLS,mode:MiniatureLightMode='directional',field?:GroundField){
     uniforms.darkvisionDetail.value=darkvision?1:0;
     uniforms.torchGroundEnabled.value=mode==='ground'&&field&&lights.length?1:0;
     uniforms.torchGroundField.value=field?.torchField.value??emptyGroundField;
+    uniforms.torchFieldScale.value=field?.torchFieldScale?.value??1;
     if(field)uniforms.torchGroundBounds.value.copy(field.torchBounds.value);else uniforms.torchGroundBounds.value.set(0,0,0,0);
     uniforms.torchGroundPoint.value.set(root.position.x,root.position.z);
     const rx=root.position.x,rz=root.position.z,groundEnabled=uniforms.torchGroundEnabled.value;

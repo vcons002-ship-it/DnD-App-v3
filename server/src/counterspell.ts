@@ -20,12 +20,15 @@ import {usingPhysicalDice} from '../../shared/dice.js';
 import {getCharacter,getMonster,getMap,getSessionById,getToken,listTokens,setCondition,spendSpellSlot,addRollLog,queueSpellImpact,setAbilityRechargeSpent} from './sessions.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS pending_spell_casts (id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,state TEXT NOT NULL)`);
+// Timers and sockets do not survive process restarts; clear any orphaned pending casts on startup.
+db.prepare('DELETE FROM pending_spell_casts').run();
 export type HeldCast={id:string;sessionId:string;payload:AbilityRollPayload & {mapId?:string;x?:number;y?:number;rollId?:string;level?:number|string};event:'ability:roll'|'summon:cast'|'combat:hitFeature'|'combat:smite'|'spell:shield';source:Conn;socketId:string;roller:string;spell:string;casterTokenId:string;reactors:string[];declined:string[];expiresAt:number};
 const entity=(t:Pick<Token,'kind'|'refId'>)=>t.kind==='pc'?getCharacter(t.refId):getMonster(t.refId);
 export function heldCasts(sid:string):HeldCast[]{return (db.prepare('SELECT state FROM pending_spell_casts WHERE session_id=?').all(sid) as {state:string}[]).map(r=>JSON.parse(r.state));}
 export function getHeldCast(sid:string,id:string){return heldCasts(sid).find(c=>c.id===id);}
 const store=(c:HeldCast)=>db.prepare('INSERT OR REPLACE INTO pending_spell_casts VALUES (?,?,?)').run(c.id,c.sessionId,JSON.stringify(c));
 export function finishHeldCast(c:HeldCast){db.prepare('DELETE FROM pending_spell_casts WHERE id=? AND session_id=?').run(c.id,c.sessionId);}
+export function pruneExpiredHeldCasts(sid:string,now=Date.now()):void{for(const c of heldCasts(sid))if(now>=c.expiresAt+1000)finishHeldCast(c);}
 
 export function eligibleCounterspellers(c:Pick<HeldCast,'casterTokenId'|'sessionId'|'declined'>):Token[]{
  const caster=getToken(c.casterTokenId),map=caster&&getMap(caster.mapId),enemy=caster&&entity(caster);if(!caster||!map||!enemy)return [];

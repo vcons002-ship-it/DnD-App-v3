@@ -340,17 +340,21 @@ export function createBattlefieldLighting(scene:Scene,key:DirectionalLight,ambie
         renderer.setClearColor(0,0);
         if(!fieldChecked){
           fieldChecked=true;
-          const gl=renderer.getContext();
-          const hasHalfFloat=renderer.extensions.has('EXT_color_buffer_half_float')||renderer.extensions.has('EXT_color_buffer_float');
-          const hasFloatBlend=renderer.extensions.has('EXT_float_blend');
-          renderer.setRenderTarget(field);
-          const complete=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;
-          if(!complete||(!hasHalfFloat&&!hasFloatBlend)){
-            const w=field.width,h=field.height;
-            field.dispose();
-            field=new WebGLRenderTarget(w,h,{type:UnsignedByteType,depthBuffer:false,stencilBuffer:false});
-            fieldUniforms.torchField.value=field.texture;
-            fieldUniforms.torchFieldScale.value=4;
+          const gl=renderer.getContext?.();
+          if(gl&&!gl.isContextLost?.()){
+            const hasHalfFloat=renderer.extensions?.has('EXT_color_buffer_half_float')||renderer.extensions?.has('EXT_color_buffer_float');
+            const hasFloatBlend=renderer.extensions?.has('EXT_float_blend');
+            renderer.setRenderTarget(field);
+            const complete=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;
+            if(!complete||(!hasHalfFloat&&!hasFloatBlend)){
+              const w=field.width,h=field.height;
+              field.dispose();
+              field=new WebGLRenderTarget(w,h,{type:UnsignedByteType,depthBuffer:false,stencilBuffer:false});
+              fieldUniforms.torchField.value=field.texture;
+              fieldUniforms.torchFieldScale.value=4;
+              renderer.setRenderTarget(field);
+            }
+          }else{
             renderer.setRenderTarget(field);
           }
         }else{

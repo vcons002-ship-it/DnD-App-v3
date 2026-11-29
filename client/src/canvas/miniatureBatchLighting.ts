@@ -1,6 +1,6 @@
 import {DataTexture,FloatType,NearestFilter,RGBAFormat,type Material,type Vector2,type Vector3,type Vector4,type Texture} from 'three';
 
-export type MiniatureLightUniforms={torchCount:{value:number};darkvisionDetail:{value:number};torchShadowSlots:{value:number[]};torchPositions:{value:Vector4[]};torchColors:{value:Vector3[]};torchGroundEnabled?:{value:number};torchGroundField?:{value:Texture};torchGroundBounds?:{value:Vector4};torchGroundPoint?:{value:Vector2};[key:string]:{value:unknown}|undefined};
+export type MiniatureLightUniforms={torchCount:{value:number};darkvisionDetail:{value:number};torchShadowSlots:{value:number[]};torchPositions:{value:Vector4[]};torchColors:{value:Vector3[]};torchGroundEnabled?:{value:number};torchGroundField?:{value:Texture};torchGroundBounds?:{value:Vector4};torchGroundPoint?:{value:Vector2};torchFieldScale?:{value:number};[key:string]:{value:unknown}|undefined};
 const WIDTH=19;
 
 /** One row per instance preserves its own nearby lights and wall occlusion.
@@ -52,7 +52,7 @@ export function createMiniatureSharedLighting(source:MiniatureLightUniforms){
   let dirty=false;
   const writeVal=(offset:number,value:number)=>{const f=Math.fround(value);if(data[offset]!==f){data[offset]=f;dirty=true;}};
   const uniforms={torchData:{value:texture},torchDataRow:{value:0},torchDataRows:{value:1},
-    ...(source.torchGroundEnabled?{torchGroundEnabled:{value:source.torchGroundEnabled.value},torchGroundField:{value:source.torchGroundField!.value},torchGroundBounds:{value:source.torchGroundBounds!.value}}:{})};
+    ...(source.torchGroundEnabled?{torchGroundEnabled:{value:source.torchGroundEnabled.value},torchGroundField:{value:source.torchGroundField!.value},torchGroundBounds:{value:source.torchGroundBounds!.value},torchFieldScale:{value:source.torchFieldScale?.value??1}}:{})};
   return {
     write(row:number,next:MiniatureLightUniforms){
       if(row!==0)return;
@@ -62,7 +62,7 @@ export function createMiniatureSharedLighting(source:MiniatureLightUniforms){
         writeVal(pos,p.x);writeVal(pos+1,p.y);writeVal(pos+2,p.z);writeVal(pos+3,p.w);
         writeVal(col,c.x);writeVal(col+1,c.y);writeVal(col+2,c.z);writeVal(col+3,next.torchShadowSlots.value[i]);
       }
-      if(uniforms.torchGroundEnabled&&next.torchGroundEnabled){uniforms.torchGroundEnabled.value=next.torchGroundEnabled.value;uniforms.torchGroundField!.value=next.torchGroundField!.value;uniforms.torchGroundBounds!.value=next.torchGroundBounds!.value;}
+      if(uniforms.torchGroundEnabled&&next.torchGroundEnabled){uniforms.torchGroundEnabled.value=next.torchGroundEnabled.value;uniforms.torchGroundField!.value=next.torchGroundField!.value;uniforms.torchGroundBounds!.value=next.torchGroundBounds!.value;if(uniforms.torchFieldScale&&next.torchFieldScale)uniforms.torchFieldScale.value=next.torchFieldScale.value;}
     },flush(){if(dirty){texture.needsUpdate=true;dirty=false;}},dispose(){texture.dispose();},
     attach(material:Material){
       const hook=material.onBeforeCompile,cache=material.customProgramCacheKey();

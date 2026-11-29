@@ -5,6 +5,8 @@ name: CI
 # on discipline. Mirrors: npm run typecheck && npm test && npm run build.
 on:
   push:
+    paths-ignore:
+      - 'PR #*.bat'
   pull_request:
 
 # One run per ref; a newer push cancels an in-progress run for the same branch.

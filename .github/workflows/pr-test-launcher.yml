@@ -20,11 +20,13 @@ permissions:
 
 jobs:
   add-launcher:
+    if: github.event.pull_request.state == 'open'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           ref: claude/Main
+          lfs: false
 
       - name: Generate this PR's test launcher
         # Pass PR fields through the environment (never inline ${{ }} in the
@@ -33,9 +35,18 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BRANCH: ${{ github.event.pull_request.head.ref }}
           PR_TITLE: ${{ github.event.pull_request.title }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           shopt -s nullglob
+
+          # Re-check PR state right before creating/pushing the launcher so a
+          # rapidly merged/closed PR never leaves an orphaned .bat on claude/Main.
+          pr_state="$(gh pr view "$PR_NUMBER" --json state -q .state 2>/dev/null || echo 'OPEN')"
+          if [ "$pr_state" != "OPEN" ]; then
+            echo "PR #${PR_NUMBER} is already ${pr_state}; skipping launcher creation."
+            exit 0
+          fi
 
           # Already have a launcher for this PR (e.g. reopened)? Nothing to do.
           existing=( "PR #${PR_NUMBER} - "*.bat )

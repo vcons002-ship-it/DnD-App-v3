@@ -769,12 +769,13 @@ function createEngine(host: HTMLDivElement, initial: Props, report: (ids: string
         props.onVisionLights?.(battlefield.lighting.lights);
       }
       try {
-        const sightFrame=props.visionCoverFrame?.();
-        visionComposite?.gradeBodies(sightFrame,[...instances].filter(([,i])=>i.root.visible).map(([id,i])=>({slot:bodySlots.get(id)??0,x:i.root.position.x,y:i.root.position.z,radius:i.baseDiameter*i.root.scale.x*.5})),battlefield?.lighting.fieldUniforms,impactLights,props.environmentPreview?.walls);
         scene.updateMatrixWorld();
         spellImpacts.faceCamera(camera);
         timing?.begin();
         localShadows.render(renderer,scene,camera,battlefield?.lighting.lights.filter(l=>!l.transient)??[],[...instances].map(([id,i])=>({id,root:i.root,diameter:i.baseDiameter*i.root.scale.x,x:i.root.position.x,y:i.root.position.z,visible:i.root.visible&&!tokenById.get(id)?.sharedSightOnly,animated:animated&&i.shadowAnimated})),props.environmentPreview?.walls??EMPTY_WALLS,!!environment?.enabled&&environment.shadows,environment?.shadowLength??1.3,props.graphics,true);
+        battlefield?.lighting.renderField(renderer,localShadows.revision);
+        const sightFrame=props.visionCoverFrame?.();
+        visionComposite?.gradeBodies(sightFrame,[...instances].filter(([,i])=>i.root.visible).map(([id,i])=>({slot:bodySlots.get(id)??0,x:i.root.position.x,y:i.root.position.z,radius:i.baseDiameter*i.root.scale.x*.5})),battlefield?.lighting.fieldUniforms,impactLights,props.environmentPreview?.walls);
         const lightMode=props.graphics?.miniatureLightMode??'directional';
         setHostData('miniatureLightMode',lightMode);
         for(const instance of instances.values())instance.torchLighting.update(battlefield?.lighting.lights??impactLights,instance.root,camera,!!props.environmentPreview?.darkvisionTerrain,props.environmentPreview?.walls,lightMode,battlefield?.lighting.fieldUniforms);
@@ -784,7 +785,6 @@ function createEngine(host: HTMLDivElement, initial: Props, report: (ids: string
         // New batch meshes were added after the scene transform preparation.
         for(const child of scene.children)if(child.name==='batched-miniatures')child.updateMatrixWorld();
         setHostData('miniatureBatches',String(batching.batches));setHostData('batchedMeshInstances',String(batching.instances));
-        battlefield?.lighting.renderField(renderer,localShadows.revision);
         battlefield?.prepareMist(renderer);
         const visible=new Set([...instances].filter(([,instance])=>instance.root.visible).map(([id])=>id));
         const sharedIds=new Set(props.tokens.filter(t=>t.sharedSightOnly).map(t=>t.id));
@@ -1721,7 +1721,7 @@ function createEngine(host: HTMLDivElement, initial: Props, report: (ids: string
         );
         hpArcMesh.rotation.x=-Math.PI/2;
         hpArcMesh.position.y=measured.baseRimY+0.008;
-        hpArcMesh.renderOrder=2;
+        hpArcMesh.renderOrder=3;
         hpArcMesh.name='token-base-hp-arc';
         const hpArcGroup=new Group();hpArcGroup.visible=false;hpArcGroup.add(hpArcMesh);root.add(hpArcGroup);
         const cloned = new Map<Material, Material>();
