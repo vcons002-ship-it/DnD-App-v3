@@ -1284,13 +1284,11 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
           socket.emit('notice',{message:blocked,durationMs:8000});
           sendSnapshot(io,socket.id); return;
         }
-        const pc = t?.kind === 'pc' ? (creature as import('../../shared/types.js').Character | null) : null;
-        const canMovePc = !pc || (!pc.claimedBy && !pc.ownerId) || ownsCharacter(t!.refId);
         const allowed =
           !!t &&
           !t.isHidden &&
           t.mapId === getActiveMapId(sessionId()!) &&
-          (t.kind === 'pc' ? canMovePc : (!!m && m.disposition === 'friendly' && !m.objectKind));
+          (t.kind === 'pc' || (!!m && m.disposition === 'friendly' && !m.objectKind));
         if (!allowed) {
           // The client optimistically moved the token (Konva) but the move is
           // rejected and no broadcast follows — re-sync THIS socket so its node
@@ -1328,10 +1326,6 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
         const command=creature&&activeCommand(creature);
         const commandMoves=command&&!command.combatEffect!.commandResolved&&['Approach','Flee'].includes(command.combatEffect!.commandWord!);
         if(creature && spellActionBlock(commandMoves?{...creature,conditions:creature.conditions.filter(c=>c.combatEffect?.spell!=='Command')}:creature)) return;
-        if (t.kind === 'pc') {
-          const pc = creature as import('../../shared/types.js').Character | null;
-          if (pc && (pc.claimedBy || pc.ownerId) && !ownsCharacter(t.refId)) return;
-        }
         if (t.kind === 'monster') {
           const m = getMonster(t.refId);
           if (!m || m.disposition !== 'friendly' || m.objectKind) return;
@@ -1878,38 +1872,46 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
       afterChange();
     });
 
-    const canReachVisibleObject = (monsterId: string, characterId: string | undefined, allowUnplaced: boolean): boolean => {
-      if (isDm()) return true;
+    const objectReachError = (
+      monsterId: string,
+      characterId: string | undefined,
+      allowUnplaced: boolean,
+      actionLabel: string,
+    ): string | null => {
+      if (isDm()) return null;
       const conn = commandConnection();
-      if (!conn) return false;
+      if (!conn) return 'Reconnect before interacting.';
       const activeMapId = getActiveMapId(conn.sessionId);
       const map = activeMapId ? getMap(activeMapId) : undefined;
       const placedAny = listMaps(conn.sessionId).some((m) =>
         listTokens(m.id).some((t) => t.kind === 'monster' && t.refId === monsterId),
       );
-      if (!placedAny) return allowUnplaced;
-      if (!map) return false;
+      if (!placedAny) return allowUnplaced ? null : `Move within 5 ft to ${actionLabel}.`;
+      if (!map) return `Move within 5 ft to ${actionLabel}.`;
       const snapshot = buildSnapshot(conn.sessionId, 'player', conn.viewMapId, commandSocketId(), conn.playerId);
       const objTokens = listTokens(map.id).filter(
         (t) =>
           t.kind === 'monster' &&
           t.refId === monsterId &&
           !t.isHidden &&
-          !!snapshot?.tokens.some(
-            (st) =>
-              st.id === t.id &&
-              !st.sharedSightOnly &&
-              !st.partiallyRevealed &&
-              fogVisionContainsToken(snapshot.playerVision, t.x, t.y, tokenRadiusPx(t, snapshot.map), usesTokenVision(snapshot.map)),
-          ),
+          !!snapshot?.tokens.some((st) => st.id === t.id),
       );
-      if (!objTokens.length) return false;
+      if (!objTokens.length) return `You cannot see that target to ${actionLabel}.`;
       const pcTokens = listTokens(map.id).filter(
-        (t) => t.kind === 'pc' && !t.isHidden && ownsCharacter(t.refId) && (!characterId || t.refId === characterId),
+        (t) => t.kind === 'pc' && ownsCharacter(t.refId) && (!characterId || t.refId === characterId),
       );
-      return pcTokens.some((pc) =>
-        objTokens.some((obj) => tokensWithin5ft(pc, obj, map) && hasLineOfSight(pc, obj, map.walls)),
-      );
+      if (!pcTokens.length) return `Place your character within 5 ft to ${actionLabel}.`;
+      const inRangePairs: Array<{ pc: (typeof pcTokens)[number]; obj: (typeof objTokens)[number] }> = [];
+      for (const pc of pcTokens) {
+        for (const obj of objTokens) {
+          if (tokensWithin5ft(pc, obj, map)) inRangePairs.push({ pc, obj });
+        }
+      }
+      if (!inRangePairs.length) return `Move within 5 ft to ${actionLabel}.`;
+      if (!inRangePairs.some(({ pc, obj }) => hasLineOfSight(pc, obj, map.walls))) {
+        return `A wall blocks your reach to ${actionLabel}.`;
+      }
+      return null;
     };
 
     on('loot:take', ({ monsterId, characterId, itemId, gold, all }) => {
@@ -1920,7 +1922,11 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
       // a container/corpse whose contents are actually revealed to them.
       if (!m || !ownsCharacter(characterId)) return;
       if (!isDm() && !lootVisibleToPlayers(m)) return;
-      if (!canReachVisibleObject(monsterId, characterId, true)) return;
+      const reachErr = objectReachError(monsterId, characterId, true, 'loot it');
+      if (reachErr) {
+        socket.emit('notice', { message: reachErr });
+        return;
+      }
       takeLoot(monsterId, characterId, { itemId, gold, all });
       afterChange();
     });
@@ -1933,7 +1939,11 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
       const trap = getMonster(monsterId);
       const c = getCharacter(characterId);
       if (!trap || trap.sessionId !== sid || trap.objectKind !== 'trap' || !c) return;
-      if (!canReachVisibleObject(monsterId, characterId, false)) return;
+      const reachErr = objectReachError(monsterId, characterId, false, 'disarm the trap');
+      if (reachErr) {
+        socket.emit('notice', { message: reachErr });
+        return;
+      }
       const adv = isDm() && (advantage === 'adv' || advantage === 'dis') ? advantage : undefined;
       const { success } = resolveTrapDisarm(
         sid,
@@ -1970,7 +1980,13 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
         if(error)socket.emit('notice',{message:error});else afterChange();
         return;
       }
-      if (!linked && !canReachVisibleObject(monsterId, characterId, false)) return;
+      if (!linked) {
+        const reachErr = objectReachError(monsterId, characterId, false, action === 'unlock' ? 'pick the lock' : 'use it');
+        if (reachErr) {
+          socket.emit('notice', { message: reachErr });
+          return;
+        }
+      }
       const has = (label: string) =>
         obj.conditions.find((c) => c.label.toLowerCase() === label.toLowerCase());
       const locked = has('locked');

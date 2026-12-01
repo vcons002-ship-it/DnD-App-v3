@@ -15,6 +15,49 @@ export const EPHEMERAL_EVENTS: ReadonlySet<string> = new Set([
   'client:rendering',
 ]);
 
+/** Interactive rolls/combat/rest/interaction emits that must NOT burst-replay on reconnect. */
+export const BLOCK_WHEN_OFFLINE_EVENTS: ReadonlySet<string> = new Set([
+  'combat:attack',
+  'combat:damage',
+  'combat:hitFeature',
+  'combat:moveMark',
+  'combat:orbLeap',
+  'combat:triggeredSpell',
+  'combat:riposte',
+  'combat:maneuver',
+  'combat:smite',
+  'combat:save',
+  'ability:roll',
+  'spell:repeat',
+  'spell:dropHeatedItem',
+  'spell:wake',
+  'summon:cast',
+  'haste:action',
+  'save:resolve',
+  'dice:roll',
+  'skill:roll',
+  'save:roll',
+  'check:roll',
+  'death:roll',
+  'damage:apply',
+  'tokens:damage',
+  'tempHp:set',
+  'item:use',
+  'rest:party',
+  'rest:character',
+  'hitDice:spend',
+  'loot:take',
+  'trap:disarm',
+  'object:interact',
+  'session:undo',
+  'ai:fillCharacter',
+  'ai:createCharacter',
+  'ai:fillCreature',
+  'assistant:ask',
+  'assistant:recap',
+  'creature:speak',
+]);
+
 export const MAX_PENDING_EMITS = 64;
 
 type QueuedEmit = {
@@ -64,7 +107,7 @@ function runCallbacks(fns: Array<(() => void) | undefined>) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function installPostJoinEmitGate(
   socket: Socket<any, any>,
-  options?: { maxPending?: number; onOverflow?: () => void },
+  options?: { maxPending?: number; onOverflow?: () => void; onBlockedOffline?: (event: string) => void },
 ): PostJoinEmitGate {
   const maxPending = options?.maxPending ?? MAX_PENDING_EMITS;
   const rawEmit = socket.emit.bind(socket) as (event: string, ...args: unknown[]) => Socket<any, any>;
@@ -121,6 +164,12 @@ export function installPostJoinEmitGate(
       clearSocketFlags();
       return socket;
     }
+    if (BLOCK_WHEN_OFFLINE_EVENTS.has(event)) {
+      clearSocketFlags();
+      runCallbacks(unattachedRollbacks.splice(0));
+      options?.onBlockedOffline?.(event);
+      return socket;
+    }
     enqueueOrDrop(event, args);
     return socket;
   }) as Socket<any, any>['emit'];
@@ -173,6 +222,12 @@ export function installPostJoinEmitGate(
       }
       if (EPHEMERAL_EVENTS.has(event)) {
         clearSocketFlags();
+        return false;
+      }
+      if (BLOCK_WHEN_OFFLINE_EVENTS.has(event)) {
+        clearSocketFlags();
+        runCallbacks([...unattachedRollbacks.splice(0), callbacks.onDropped]);
+        options?.onBlockedOffline?.(event);
         return false;
       }
       return enqueueOrDrop(event, args, callbacks);

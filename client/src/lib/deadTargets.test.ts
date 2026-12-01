@@ -49,9 +49,9 @@ describe('confirmed death and target lists',()=>{
     expect(lists.eligible.map(t=>t.id)).not.toContain('shared');
     expect(lists.eligible.map(t=>t.id)).not.toContain('partial');
     expect(lists.eligible.map(t=>t.id)).not.toContain('dead-pc');
-    // Dragging the attacker ghost toward 'living' (at x=150) updates targetLabel distance live.
+    // Dragging the attacker ghost toward 'living' (at x=150) updates targetLabel edge distance live.
     const livingTok=snapshot.tokens.find(t=>t.id==='living')!;
-    expect(targetLabel(snapshot,livingTok,caster)).toBe('living · 15 ft');
-    expect(targetLabel(snapshot,livingTok,{...caster,x:100})).toBe('living · 5 ft');
+    expect(targetLabel(snapshot,livingTok,caster)).toBe('living · 10 ft');
+    expect(targetLabel(snapshot,livingTok,{...caster,x:100})).toBe('living · 0 ft');
   });
 });

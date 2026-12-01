@@ -11,30 +11,47 @@ import {
 const map = { feetPerSquare: 5, gridSizePx: 50 } as const;
 const tok = (x: number, y: number, widthFt = 5) => ({ x, y, widthFt });
 
-describe('tokenDistanceFt / tokensWithin5ft', () => {
-  it('orthogonally adjacent tokens are 5 ft apart (within reach)', () => {
-    expect(tokenDistanceFt(tok(0, 0), tok(50, 0), map)).toBeCloseTo(5);
+describe('tokenDistanceFt / tokensWithin5ft (edge-to-edge)', () => {
+  it('touching orthogonal and diagonal 5-ft tokens have 0 ft edge distance', () => {
+    expect(tokenDistanceFt(tok(0, 0), tok(50, 0), map)).toBeCloseTo(0);
     expect(tokensWithin5ft(tok(0, 0), tok(50, 0), map)).toBe(true);
-  });
-
-  it('a diagonal counts as one square (5 ft), still within reach', () => {
-    expect(tokenDistanceFt(tok(0, 0), tok(50, 50), map)).toBeCloseTo(5);
+    expect(tokenDistanceFt(tok(0, 0), tok(50, 50), map)).toBeCloseTo(0);
     expect(tokensWithin5ft(tok(0, 0), tok(50, 50), map)).toBe(true);
   });
 
-  it('one empty square between (10 ft) is NOT within 5 ft', () => {
-    expect(tokenDistanceFt(tok(0, 0), tok(100, 0), map)).toBeCloseTo(10);
-    expect(tokensWithin5ft(tok(0, 0), tok(100, 0), map)).toBe(false);
+  it('one empty 5-ft square between tokens is 5 ft (within 5 ft)', () => {
+    expect(tokenDistanceFt(tok(0, 0), tok(100, 0), map)).toBeCloseTo(5);
+    expect(tokensWithin5ft(tok(0, 0), tok(100, 0), map)).toBe(true);
   });
 
-  it('a Large creature (10-ft footprint) reaches one square further', () => {
-    // Large at origin, target 1.5 cells away → 7.5 ft center, minus 2.5 ft reach = 5.
+  it('two empty squares between (10 ft edge gap) is NOT within 5 ft', () => {
+    expect(tokenDistanceFt(tok(0, 0), tok(150, 0), map)).toBeCloseTo(10);
+    expect(tokensWithin5ft(tok(0, 0), tok(150, 0), map)).toBe(false);
+  });
+
+  it('measures Large (10 ft) and Small object (3 ft) footprints from their edges', () => {
+    // Large (radius 5 ft) + Medium (radius 2.5 ft): touching at 7.5 ft center = 0 ft edge.
+    expect(tokenDistanceFt(tok(0, 0, 10), tok(75, 0, 5), map)).toBeCloseTo(0);
     expect(tokensWithin5ft(tok(0, 0, 10), tok(75, 0, 5), map)).toBe(true);
+    // One empty square (12.5 ft center -> 5 ft edge gap).
+    expect(tokenDistanceFt(tok(0, 0, 10), tok(125, 0, 5), map)).toBeCloseTo(5);
+    expect(tokensWithin5ft(tok(0, 0, 10), tok(125, 0, 5), map)).toBe(true);
+    // Two empty squares (17.5 ft center -> 10 ft edge gap).
+    expect(tokenDistanceFt(tok(0, 0, 10), tok(175, 0, 5), map)).toBeCloseTo(10);
+    expect(tokensWithin5ft(tok(0, 0, 10), tok(175, 0, 5), map)).toBe(false);
+
     // Same Large creature on a width-calibrated map with coarse visual grid (15.8 ft/sq).
     const wideGridMap = { feetPerSquare: 15.8, gridSizePx: 50 } as const;
     const pxPerFt = wideGridMap.gridSizePx / wideGridMap.feetPerSquare;
-    expect(tokenDistanceFt(tok(0, 0, 10), tok(7.5 * pxPerFt, 0, 5), wideGridMap)).toBeCloseTo(5, 1);
-    expect(tokensWithin5ft(tok(0, 0, 10), tok(7.5 * pxPerFt, 0, 5), wideGridMap)).toBe(true);
+    expect(tokenDistanceFt(tok(0, 0, 10), tok(12.5 * pxPerFt, 0, 5), wideGridMap)).toBeCloseTo(5, 1);
+    expect(tokensWithin5ft(tok(0, 0, 10), tok(12.5 * pxPerFt, 0, 5), wideGridMap)).toBe(true);
+
+    // Small object (3 ft) + Medium PC (5 ft): 4 ft center = touching (0 ft); 9 ft center = 5 ft edge; 12 ft center = 8 ft edge.
+    expect(tokenDistanceFt(tok(0, 0, 5), tok(40, 0, 3), map)).toBeCloseTo(0);
+    expect(tokenDistanceFt(tok(0, 0, 5), tok(90, 0, 3), map)).toBeCloseTo(5);
+    expect(tokensWithin5ft(tok(0, 0, 5), tok(90, 0, 3), map)).toBe(true);
+    expect(tokenDistanceFt(tok(0, 0, 5), tok(120, 0, 3), map)).toBeCloseTo(8);
+    expect(tokensWithin5ft(tok(0, 0, 5), tok(120, 0, 3), map)).toBe(false);
   });
 
   it('overlapping tokens are 0 ft apart', () => {
@@ -49,7 +66,7 @@ describe('tokenDistanceFt / tokensWithin5ft', () => {
     expect(tokensWithin5ft(medium, enlargedDragon, halfGridMap)).toBe(true);
 
     const smallerMini = { x: 100, y: 0, widthFt: 10, miniatureWidthFt: 4 };
-    expect(tokenDistanceFt(tok(0, 0, 5), smallerMini, map)).toBeCloseTo(7.5);
+    expect(tokenDistanceFt(tok(0, 0, 5), smallerMini, map)).toBeCloseTo(2.5);
   });
 
   it('keeps widthFt=0 point queries centered regardless of miniatureWidthFt', () => {
@@ -59,18 +76,16 @@ describe('tokenDistanceFt / tokensWithin5ft', () => {
 
   it('forgives slightly inexact placements up to DISTANCE_TOLERANCE_FT without accepting far tokens', () => {
     expect(DISTANCE_TOLERANCE_FT).toBe(1.5);
-    // 5.3 ft & 5.49 ft display as "5 ft" after rounding, and 6.2-6.5 ft are loose adjacent drops.
-    expect(tokensWithin5ft(tok(0, 0), tok(53, 0), map)).toBe(true);
-    expect(tokensWithin5ft(tok(0, 0), tok(54.9, 0), map)).toBe(true);
-    expect(tokensWithin5ft(tok(0, 0), tok(62, 0), map)).toBe(true);
-    expect(tokensWithin5ft(tok(0, 0), tok(65, 0), map)).toBe(true);
-    expect(tokensWithin5ft(tok(0, 0), tok(70, 0), map)).toBe(false);
-    expect(tokensWithin5ft(tok(0, 0), tok(100, 0), map)).toBe(false);
+    // 5.3 ft & 6.5 ft edge gaps are accepted; 7.0 ft & 10 ft edge gaps are beyond 5 + 1.5 ft.
+    expect(tokensWithin5ft(tok(0, 0), tok(103, 0), map)).toBe(true);
+    expect(tokensWithin5ft(tok(0, 0), tok(115, 0), map)).toBe(true);
+    expect(tokensWithin5ft(tok(0, 0), tok(120, 0), map)).toBe(false);
+    expect(tokensWithin5ft(tok(0, 0), tok(150, 0), map)).toBe(false);
 
-    // Generic ranged helper behaves identically for 30 ft and 60 ft thresholds.
+    // Generic ranged helper behaves identically for 30 ft and 60 ft edge thresholds.
     expect(withinDistanceFt(31.5, 30)).toBe(true);
     expect(withinDistanceFt(32, 30)).toBe(false);
-    expect(tokensWithinDistanceFt(tok(0, 0), tok(612, 0), 60, map)).toBe(true);
-    expect(tokensWithinDistanceFt(tok(0, 0), tok(620, 0), 60, map)).toBe(false);
+    expect(tokensWithinDistanceFt(tok(0, 0), tok(662, 0), 60, map)).toBe(true);
+    expect(tokensWithinDistanceFt(tok(0, 0), tok(670, 0), 60, map)).toBe(false);
   });
 });
