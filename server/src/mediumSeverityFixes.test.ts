@@ -27,6 +27,7 @@ import {
   instantiateMonster,
   isDeadEntity,
   listRollLog,
+  resizeToken,
   setActiveMap,
   setCondition,
 } from './sessions.js';
@@ -106,7 +107,7 @@ describe('medium severity fixes', () => {
     expect(isDeadEntity('pc', getCharacter(pc.id)!)).toBe(true);
   });
 
-  it('prevents moving another player claimed PC, strips non-DM trap advantage, and enforces weapon range/long-range disadvantage', () => {
+  it('allows players to move party PCs, strips non-DM trap advantage, enforces weapon/object edge range, and notifies on reach errors', () => {
     const session = createSession('Authority & Range');
     const map = createMap(session.id, { name: 'Arena' });
     setActiveMap(session.id, map.id);
@@ -121,40 +122,63 @@ describe('medium severity fixes', () => {
     const foe = instantiateMonster(foeTmpl.id)!;
     const trapTmpl = createMonsterTemplate(session.id, { name: 'Spike Trap', maxHp: 1, objectKind: 'trap', objectDc: 15 });
     const trap = instantiateMonster(trapTmpl.id)!;
+    const chestTmpl = createMonsterTemplate(session.id, { name: 'Chest', maxHp: 1, objectKind: 'chest', objectDc: 12 });
+    const chest = instantiateMonster(chestTmpl.id)!;
 
     const tok1 = createToken({ mapId: map.id, kind: 'pc', refId: p1.id, x: 50, y: 50 });
     const tok2 = createToken({ mapId: map.id, kind: 'pc', refId: p2.id, x: 50, y: 100 });
-    const foeTok = createToken({ mapId: map.id, kind: 'monster', refId: foe.id, x: 450, y: 50 }); // 40 ft -> Dagger long range (20/60)
-    createToken({ mapId: map.id, kind: 'monster', refId: trap.id, x: 75, y: 50 }); // 2.5 ft -> within 5 ft
+    const foeTok = createToken({ mapId: map.id, kind: 'monster', refId: foe.id, x: 450, y: 50 }); // 35 ft edge gap -> Dagger long range (20/60)
+    const trapTok = createToken({ mapId: map.id, kind: 'monster', refId: trap.id, x: 75, y: 50 }); // 0 ft edge gap -> within 5 ft
+    const chestTok = createToken({ mapId: map.id, kind: 'monster', refId: chest.id, x: 250, y: 50 });
+    resizeToken(chestTok.id, 3); // 11 ft edge gap from tok1 (x=100, w=5ft) -> out of reach initially
+    setCondition('monster', chest.id, { id: 'lock-c', label: 'Locked', aura: 'red', isConcentration: false });
 
     const c1 = client(session.id, map.id, 'player', 'p1-id');
     const c2 = client(session.id, map.id, 'player', 'p2-id');
     claimCharacter(p1.id, c1.id);
 
-    // Non-owner cannot move/drag a claimed PC, while owner and unclaimed PC moves succeed.
-    c2.send('token:move', { tokenId: tok1.id, x: 100, y: 50 });
-    expect(getToken(tok1.id)!.x).toBe(50);
+    // Players can still move another player's claimed PC on the active map (helpful when a teammate is away).
+    c2.send('token:move', { tokenId: tok1.id, x: 75, y: 50 });
+    expect(getToken(tok1.id)!.x).toBe(75);
     c2.send('token:move', { tokenId: tok2.id, x: 100, y: 100 });
     expect(getToken(tok2.id)!.x).toBe(100);
-    c1.send('token:move', { tokenId: tok1.id, x: 100, y: 50 }); // now 35 ft from foeTok -> still Dagger long range (20/60)
+    c1.send('token:move', { tokenId: tok1.id, x: 100, y: 50 }); // 350 px center -> 35 - 5 = 30 ft edge gap -> still Dagger long range (20/60)
     expect(getToken(tok1.id)!.x).toBe(100);
 
-    // Spoofed client trap advantage is stripped; Poisoned still imposes disadvantage.
+    // Out-of-reach object interaction sends a clear notice instead of failing silently.
+    c1.send('object:interact', { monsterId: chest.id, characterId: p1.id, action: 'unlock' });
+    expect(c1.emit).toHaveBeenCalledWith('notice', expect.objectContaining({ message: expect.stringContaining('within 5 ft') }));
+
+    // Moving the chest to a 5 ft edge-to-edge gap (PC at x=100 w=5ft, chest at x=190 w=3ft -> 9 - 2.5 - 1.5 = 5 ft) puts it in reach.
+    c1.send('token:move', { tokenId: chestTok.id, x: 190, y: 50 });
+    expect(getToken(chestTok.id)!.x).toBe(250); // players cannot move objects directly
+    // Move PC closer: PC at x=160 (w=5ft), chest at x=250 (w=3ft) -> edge gap = 5 ft
+    c1.send('token:move', { tokenId: tok1.id, x: 160, y: 50 });
+    const logLenBeforeChest = listRollLog(session.id).length;
+    c1.send('object:interact', { monsterId: chest.id, characterId: p1.id, action: 'unlock' });
+    expect(listRollLog(session.id).length).toBeGreaterThan(logLenBeforeChest);
+    c1.send('token:move', { tokenId: tok1.id, x: 100, y: 50 });
+
+    // Even if the DM marks a stealthed PC hidden, they can still disarm a trap within 5 ft.
+    const dm = client(session.id, map.id, 'dm', 'dm-id');
+    dm.send('token:setHidden', { tokenId: tok1.id, hidden: true });
+    expect(getToken(tok1.id)!.isHidden).toBe(true);
     setCondition('pc', p1.id, { id: 'pois', label: 'Poisoned', aura: 'red', isConcentration: false });
     const d20Rolls: number[] = [];
     withDiceSource((s) => { d20Rolls.push(s.length); return s.map(() => 10); }, () => {
       c1.send('trap:disarm', { monsterId: trap.id, characterId: p1.id, advantage: 'adv' });
     });
     expect(d20Rolls).toContain(2); // disadvantage rolled 2d20 despite spoofed 'adv'
+    dm.send('token:setHidden', { tokenId: tok1.id, hidden: false });
 
-    // Clear Poisoned; long-range Dagger at 35 ft (20/60) forces disadvantage.
+    // Clear Poisoned; long-range Dagger at 30 ft edge gap (20/60) forces disadvantage.
     clearCondition('pc', p1.id, 'pois');
     withDiceSource((s) => s.map((_, i) => (i === 0 ? 18 : 4)), () => {
       c1.send('combat:attack', { attackerTokenId: tok1.id, targetTokenId: foeTok.id, weaponIndex: 0 });
     });
     expect(listRollLog(session.id).at(-1)!.detail).toContain('long range (Dagger)');
 
-    // Move target out of range (100 ft vs 20/60); player attack is refused before rolling.
+    // Move target out of range (100 ft center -> 95 ft edge vs 20/60); player attack is refused before rolling.
     const countBefore = listRollLog(session.id).length;
     const farFoe = instantiateMonster(foeTmpl.id)!;
     const farTok = createToken({ mapId: map.id, kind: 'monster', refId: farFoe.id, x: 1100, y: 50 }); // 100 ft

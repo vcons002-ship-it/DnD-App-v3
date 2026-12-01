@@ -2819,7 +2819,7 @@ function MapStageInner({
     // screen) even though the server rejects it.
     const movable =
       actualDm ||
-      (t.kind === 'pc' && (!creature || !('claimedBy' in creature && creature.claimedBy && creature.claimedBy !== previewSocketId))) ||
+      t.kind === 'pc' ||
       (d.disposition === 'friendly' && (!d.objectKind || !!creature && 'modelType' in creature && creature.modelType==='spiritual-weapon' && creature.conditions.some(c=>c.combatEffect?.casterId===myClaimedCharId)));
     return (
       <TokenShape

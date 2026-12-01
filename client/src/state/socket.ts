@@ -103,7 +103,6 @@ let rollSfxReady = false;
  *  persisted/replayed; unrelated/manual adjustments bypass this map. */
 const heldHpFx = new Map<string, HpFloater[]>();
 let activeGate: PostJoinEmitGate | null = null;
-const advantageEpoch = new Map<string, number>();
 
 type CombatTargetSelection = {
   attackerTokenId: string;
@@ -587,10 +586,6 @@ export const useStore = create<Store>((set, get) => {
     const s = get();
     return !!s.socket && !!activeGate && s.status !== 'idle' && s.status !== 'error';
   };
-  const restoreAdvantage = (key: string, value: 'adv' | 'dis', expectedEpoch: number) => {
-    if ((advantageEpoch.get(key) ?? 0) !== expectedEpoch || get().manualAdvantage[key]) return;
-    set((s) => ({ manualAdvantage: { ...s.manualAdvantage, [key]: value } }));
-  };
   return {
   hiddenRollReview:null,
   hiddenRollSubmitting:false,
@@ -762,7 +757,6 @@ export const useStore = create<Store>((set, get) => {
     }),
   manualAdvantage: {},
   setManualAdvantage: (key, a) => {
-    advantageEpoch.set(key, (advantageEpoch.get(key) ?? 0) + 1);
     set((s) => {
       const next = { ...s.manualAdvantage };
       if (a) next[key] = a;
@@ -771,7 +765,7 @@ export const useStore = create<Store>((set, get) => {
     });
   },
   consumeAdvantage: (key) => {
-    if (!canQueueOrSend()) return undefined;
+    if (!canQueueOrSend() || !get().socket?.connected || get().status !== 'connected') return undefined;
     const cur = get().manualAdvantage[key];
     if (!cur) return undefined;
     set((s) => {
@@ -779,10 +773,6 @@ export const useStore = create<Store>((set, get) => {
       delete next[key];
       return { manualAdvantage: next };
     });
-    if (!get().socket?.connected || get().status !== 'connected') {
-      const epoch = advantageEpoch.get(key) ?? 0;
-      activeGate?.attachPendingRollback(() => restoreAdvantage(key, cur, epoch));
-    }
     return cur;
   },
   weaponAttackOptions: {},
@@ -904,7 +894,6 @@ export const useStore = create<Store>((set, get) => {
   connect: (code, role, dmPassphrase) => {
     activeGate?.discard(false);
     activeGate = null;
-    advantageEpoch.clear();
     get().socket?.disconnect();
     // Reset the roll-cue seed so joining a DIFFERENT session treats its first
     // snapshot as a silent backlog (otherwise the new session's newest roll —
@@ -956,6 +945,7 @@ export const useStore = create<Store>((set, get) => {
     });
     const gate = installPostJoinEmitGate(socket, {
       onOverflow: () => get().notify('Connection lost — waiting to reconnect…'),
+      onBlockedOffline: () => get().notify('Reconnecting — try again in a moment.'),
     });
     activeGate = gate;
 
@@ -1335,7 +1325,6 @@ export const useStore = create<Store>((set, get) => {
   disconnect: () => {
     activeGate?.discard(false);
     activeGate = null;
-    advantageEpoch.clear();
     completedLiveTrays.clear();
     clearSavedSession(); // an intentional leave — don't auto-rejoin
     get().socket?.disconnect();
@@ -1542,6 +1531,10 @@ export const useStore = create<Store>((set, get) => {
   reorderSheetAbilities: (kind, refId, orderedIds) =>
     get().socket?.emit('ability:reorder', { kind, refId, orderedIds }),
   rollAbility: (payload) => {
+    if (!get().socket?.connected || get().status !== 'connected') {
+      if (canQueueOrSend()) get().notify('Reconnecting — try again in a moment.');
+      return;
+    }
     const view=get().snapshot,caster=payload.kind==='pc'?view?.characters.find(c=>c.id===payload.refId):view?.monsters.find(c=>c.id===payload.refId);
     const a=caster&&'sheetAbilities'in caster?caster.sheetAbilities.find(a=>a.id===payload.abilityId):undefined,spec=a&&spellAreaFor(a,payload.castLevel);
     if(a&&partySpell(a)==='misty step'&&!payload.destination){set({teleportCast:{...payload,targetTokenId:undefined},areaCast:null,rayCast:null,saveResolve:null,orbTarget:null});return;}

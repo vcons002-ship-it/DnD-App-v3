@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Socket } from 'socket.io-client';
 import {
+  BLOCK_WHEN_OFFLINE_EVENTS,
   CONTROL_EVENTS,
   EPHEMERAL_EVENTS,
   installPostJoinEmitGate,
@@ -35,13 +36,13 @@ function makeMockSocket(initialConnected = false) {
 }
 
 describe('socketReconnectQueue', () => {
-  it('holds offline emits until markJoinedAndFlush() so join always precedes queued actions', () => {
+  it('holds non-burst offline emits until markJoinedAndFlush() so join always precedes queued actions', () => {
     const { socket, sent } = makeMockSocket(false);
     const gate = installPostJoinEmitGate(socket as unknown as Socket);
 
-    // Queue while offline
-    socket.emit('combat:attack', { attackerTokenId: 't1', targetTokenId: 't2' });
-    socket.emit('damage:apply', { kind: 'monster', refId: 'm1', amount: 5 });
+    // Queue non-burst mutations while offline
+    socket.emit('token:move', { tokenId: 't1', x: 150, y: 200 });
+    socket.emit('condition:set', { kind: 'monster', refId: 'm1', condition: { label: 'Prone', aura: 'red', isConcentration: false } });
 
     // Never leaks into Socket.IO's transport sendBuffer before join ack
     expect(socket.sendBuffer).toHaveLength(0);
@@ -62,8 +63,8 @@ describe('socketReconnectQueue', () => {
     expect(sent.map((c) => c.event)).toEqual([
       'join',
       'map:select',
-      'combat:attack',
-      'damage:apply',
+      'token:move',
+      'condition:set',
     ]);
   });
 
@@ -101,14 +102,40 @@ describe('socketReconnectQueue', () => {
     expect(sent.map((c) => c.event)).toEqual([...CONTROL_EVENTS]);
   });
 
-  it('runs onFlushed immediately when joined and defers it until flush when offline', () => {
+  it('blocks interactive roll/combat/rest actions while offline instead of queuing burst replays', () => {
+    const onBlockedOffline = vi.fn();
+    const { socket, sent } = makeMockSocket(false);
+    const gate = installPostJoinEmitGate(socket as unknown as Socket, { onBlockedOffline });
+
+    for (const ev of ['combat:attack', 'ability:roll', 'damage:apply', 'rest:party', 'trap:disarm']) {
+      expect(BLOCK_WHEN_OFFLINE_EVENTS.has(ev)).toBe(true);
+      socket.flags = { timeout: 3000 };
+      socket.emit(ev, { probe: true });
+      expect(socket.flags).toEqual({});
+    }
+
+    const onFlushed = vi.fn();
+    const onDropped = vi.fn();
+    expect(gate.emitWithCallbacks('combat:attack', [{}], { onFlushed, onDropped })).toBe(false);
+    expect(onDropped).toHaveBeenCalledTimes(1);
+    expect(onFlushed).not.toHaveBeenCalled();
+    expect(onBlockedOffline).toHaveBeenCalledTimes(6);
+    expect(gate.pendingCount()).toBe(0);
+
+    // Connecting and finishing join does NOT replay blocked offline actions
+    socket.connected = true;
+    gate.markJoinedAndFlush();
+    expect(sent).toHaveLength(0);
+  });
+
+  it('runs onFlushed immediately when joined and defers it until flush for queued edits', () => {
     const { socket, sent } = makeMockSocket(false);
     const gate = installPostJoinEmitGate(socket as unknown as Socket);
 
     const flushedOffline = vi.fn();
     const droppedOffline = vi.fn();
     expect(
-      gate.emitWithCallbacks('ability:roll', [{ abilityId: 'fireball' }], {
+      gate.emitWithCallbacks('fog:paint', [{ mapId: 'm1' }], {
         onFlushed: flushedOffline,
         onDropped: droppedOffline,
       }),
@@ -127,7 +154,7 @@ describe('socketReconnectQueue', () => {
       }),
     ).toBe(true);
     expect(flushedLive).toHaveBeenCalledTimes(1);
-    expect(sent.map((c) => c.event)).toEqual(['ability:roll', 'combat:attack']);
+    expect(sent.map((c) => c.event)).toEqual(['fog:paint', 'combat:attack']);
   });
 
   it('runs attached optimistic rollbacks + onDropped on discard(true) and queue overflow', () => {
@@ -140,14 +167,14 @@ describe('socketReconnectQueue', () => {
     const flushed1 = vi.fn();
     gate.attachPendingRollback(rollback1);
     expect(
-      gate.emitWithCallbacks('combat:attack', [{}], {
+      gate.emitWithCallbacks('condition:set', [{}], {
         onFlushed: flushed1,
         onDropped: dropped1,
       }),
     ).toBe(true);
 
     // Second slot fills capacity
-    expect(gate.emitWithCallbacks('ability:roll', [{}], {})).toBe(true);
+    expect(gate.emitWithCallbacks('map:setDoor', [{}], {})).toBe(true);
     expect(gate.pendingCount()).toBe(2);
 
     // Third emit overflows: runs its own rollback + onDropped immediately, keeps existing 2
@@ -156,7 +183,7 @@ describe('socketReconnectQueue', () => {
     const flushedOverflow = vi.fn();
     gate.attachPendingRollback(rollbackOverflow);
     expect(
-      gate.emitWithCallbacks('damage:apply', [{}], {
+      gate.emitWithCallbacks('annotation:add', [{}], {
         onFlushed: flushedOverflow,
         onDropped: droppedOverflow,
       }),
@@ -181,7 +208,7 @@ describe('socketReconnectQueue', () => {
     const rollback = vi.fn();
     const dropped = vi.fn();
     gate.attachPendingRollback(rollback);
-    gate.emitWithCallbacks('combat:attack', [{}], { onDropped: dropped });
+    gate.emitWithCallbacks('condition:set', [{}], { onDropped: dropped });
 
     gate.discard(false);
     expect(gate.pendingCount()).toBe(0);
@@ -200,17 +227,17 @@ describe('socketReconnectQueue', () => {
     gate.markDisconnected();
     expect(gate.isJoined()).toBe(false);
 
-    // Queued offline action waits until new join ack
-    socket.emit('rest:party', { kind: 'short' });
+    // Queued non-burst edit waits until new join ack
+    socket.emit('token:move', { tokenId: 't1', x: 50, y: 50 });
     expect(gate.pendingCount()).toBe(1);
     expect(sent).toHaveLength(0);
 
-    // Transport up, join goes before queued rest
+    // Transport up, join goes before queued move
     socket.connected = true;
     socket.emit('join', { sessionCode: 'ABCD' });
     expect(sent.map((c) => c.event)).toEqual(['join']);
 
     gate.markJoinedAndFlush();
-    expect(sent.map((c) => c.event)).toEqual(['join', 'rest:party']);
+    expect(sent.map((c) => c.event)).toEqual(['join', 'token:move']);
   });
 });
