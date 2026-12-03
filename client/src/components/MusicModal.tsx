@@ -1,12 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { StateSnapshot } from '../../../shared/types';
 import {
+  AMBIENT_LAYERS,
+  AMBIENT_PRESETS,
   DEFAULT_MUSIC_PLAYBACK,
   LYRIA_MODELS,
   MUSIC_MOOD_PRESETS,
+  activeAmbientLayers,
   buildLyriaPrompt,
   describeMapContext,
   parseYouTubeUrl,
+  type AmbientLayerId,
+  type AmbientMix,
   type LyriaModel,
   type MapMusicBinding,
   type MusicMapContext,
@@ -23,7 +28,7 @@ import {
   subscribeMusicPrefs,
 } from '../lib/musicPlayer';
 
-type Tab = 'now' | 'library' | 'compose' | 'youtube';
+type Tab = 'now' | 'ambience' | 'library' | 'compose' | 'youtube';
 
 export function MusicModal({ snapshot, onClose }: { snapshot: StateSnapshot; onClose: () => void }) {
   const setMusic = useStore((s) => s.setMusic);
@@ -223,6 +228,15 @@ export function MusicModal({ snapshot, onClose }: { snapshot: StateSnapshot; onC
   };
 
   const parsedYt = useMemo(() => parseYouTubeUrl(ytUrl), [ytUrl]);
+  const ambientMix: AmbientMix = music.ambience ?? {};
+  const activeAmbient = useMemo(() => activeAmbientLayers(ambientMix), [ambientMix]);
+
+  const setAmbientLayer = (id: AmbientLayerId, level: number) => {
+    const next: AmbientMix = { ...ambientMix };
+    if (level <= 0.005) delete next[id];
+    else next[id] = Math.round(Math.min(1, Math.max(0, level)) * 100) / 100;
+    setMusic({ ambience: next });
+  };
 
   const trackLabel = (id?: string | null) =>
     id ? tracks.find((t) => t.id === id)?.title ?? 'Saved track' : 'None';
@@ -242,6 +256,13 @@ export function MusicModal({ snapshot, onClose }: { snapshot: StateSnapshot; onC
             onClick={() => setTab('now')}
           >
             🎛 Now Playing &amp; Sync
+          </button>
+          <button
+            type="button"
+            className={`btn tiny ${tab === 'ambience' ? 'primary' : ''}`}
+            onClick={() => setTab('ambience')}
+          >
+            🌧 Ambience{activeAmbient.length ? ` (${activeAmbient.length})` : ''}
           </button>
           <button
             type="button"
@@ -432,6 +453,71 @@ export function MusicModal({ snapshot, onClose }: { snapshot: StateSnapshot; onC
             </div>
           )}
 
+          {tab === 'ambience' && (
+            <div className="music-section">
+              <p className="muted" style={{ margin: 0, fontSize: 12 }}>
+                Pure non-musical environmental soundscapes synthesized live in every player&apos;s browser (0% music, zero API cost). Run solo or layer underneath any music track.
+              </p>
+
+              <div className="music-ambient-presets">
+                {AMBIENT_PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="btn tiny"
+                    onClick={() => setMusic({ ambience: p.mix })}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="btn tiny danger"
+                  disabled={activeAmbient.length === 0}
+                  onClick={() => setMusic({ ambience: {} })}
+                >
+                  Clear All
+                </button>
+              </div>
+
+              <div className="music-ambient-grid">
+                {AMBIENT_LAYERS.map((layer) => {
+                  const level = ambientMix[layer.id] ?? 0;
+                  const on = level > 0.005;
+                  return (
+                    <div key={layer.id} className={`music-ambient-card ${on ? 'active' : ''}`}>
+                      <div className="music-ambient-head">
+                        <label className="music-inline-check">
+                          <input
+                            type="checkbox"
+                            checked={on}
+                            onChange={(e) => setAmbientLayer(layer.id, e.target.checked ? 0.65 : 0)}
+                          />
+                          <span>
+                            {layer.icon} <strong>{layer.label}</strong>
+                          </span>
+                        </label>
+                        <span className="muted" style={{ fontSize: 11 }}>
+                          {on ? `${Math.round(level * 100)}%` : 'Off'}
+                        </span>
+                      </div>
+                      <div className="muted" style={{ fontSize: 11 }}>{layer.hint}</div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={5}
+                        aria-label={`${layer.label} intensity`}
+                        value={Math.round(level * 100)}
+                        onChange={(e) => setAmbientLayer(layer.id, Number(e.target.value) / 100)}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {tab === 'library' && (
             <div className="music-section">
               <div className="music-upload-bar">
@@ -569,7 +655,18 @@ export function MusicModal({ snapshot, onClose }: { snapshot: StateSnapshot; onC
               )}
 
               <div className={`music-context-pill ${builtPrompt.usedCustomDescription ? 'custom' : 'auto'}`}>
-                {builtPrompt.usedCustomDescription ? (
+                {builtPrompt.soundscapeOnly ? (
+                  <>
+                    <strong>Pure soundscape detected:</strong> Musical cues stripped from the Lyria prompt.{' '}
+                    <span className="muted">
+                      (Lyria 3 is a music model and may still add light drones — for guaranteed 0% music, try the{' '}
+                      <button type="button" className="btn tiny" onClick={() => setTab('ambience')}>
+                        🌧 Ambience
+                      </button>{' '}
+                      tab.)
+                    </span>
+                  </>
+                ) : builtPrompt.usedCustomDescription ? (
                   <>
                     <strong>Source:</strong> Using your custom description{' '}
                     <span className="muted">(automatic map info overridden)</span>

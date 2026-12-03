@@ -1,5 +1,13 @@
 import type { MusicPlayback } from '../../../shared/music';
 import { safeSetItem } from './storage';
+import {
+  isAmbientAutoplayBlocked,
+  setAmbientBlockListener,
+  setAmbientMasterVolume,
+  stopAllAmbientLocally,
+  syncAmbientMix,
+  unlockAmbientAudio,
+} from './ambientSynth';
 
 const MUSIC_MUTE_KEY = 'dnd.music.muted';
 const MUSIC_VOL_KEY = 'dnd.music.volume';
@@ -94,8 +102,10 @@ function setAutoplayBlocked(blocked: boolean) {
   }
 }
 
+setAmbientBlockListener(() => notify());
+
 export function isMusicAutoplayBlocked(): boolean {
-  return autoplayBlocked;
+  return autoplayBlocked || isAmbientAutoplayBlocked();
 }
 
 /* ── YouTube IFrame Player API Engine ────────────────────────────────────── */
@@ -276,6 +286,7 @@ function stopTracks(fadeOut = true) {
 
 function applyEffectiveVolume() {
   const vol = targetVolume();
+  setAmbientMasterVolume(vol);
   if (!fadeTimer) {
     const active = getActiveEl();
     if (active && !active.paused) active.volume = vol;
@@ -418,6 +429,8 @@ async function playYouTube(pb: MusicPlayback) {
 
 export function syncMusicPlayback(pb: MusicPlayback | null | undefined): void {
   lastPlayback = pb ?? null;
+  setAmbientMasterVolume(targetVolume());
+  syncAmbientMix(pb?.ambience);
   if (!pb || pb.source === 'none') {
     setAutoplayBlocked(false);
     stopTracks(true);
@@ -434,6 +447,7 @@ export function syncMusicPlayback(pb: MusicPlayback | null | undefined): void {
 /** Called from a direct user click when the browser blocked autoplay. */
 export function unlockMusicPlayback(): void {
   setAutoplayBlocked(false);
+  unlockAmbientAudio();
   const pb = lastPlayback;
   if (!pb || !pb.playing) return;
   if (pb.source === 'track') {
@@ -455,4 +469,5 @@ export function stopAllMusicLocally(): void {
   setAutoplayBlocked(false);
   stopTracks(false);
   stopYouTube();
+  stopAllAmbientLocally();
 }

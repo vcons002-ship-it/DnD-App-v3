@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import type { MusicPlayback } from '../../../shared/music';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { activeAmbientLayers, type MusicPlayback } from '../../../shared/music';
 import {
   attachYouTubeContainer,
   getYouTubeError,
@@ -36,6 +36,9 @@ export function MusicAudioHost({ music }: { music?: MusicPlayback }) {
     });
   }, []);
 
+  const ambienceKey = useMemo(() => JSON.stringify(music?.ambience ?? {}), [music?.ambience]);
+  const hasActiveAmbience = activeAmbientLayers(music?.ambience).length > 0;
+
   useEffect(() => {
     syncMusicPlayback(music);
   }, [
@@ -47,6 +50,7 @@ export function MusicAudioHost({ music }: { music?: MusicPlayback }) {
     music?.playing,
     music?.loop,
     music?.revision,
+    ambienceKey,
   ]);
 
   return (
@@ -65,14 +69,14 @@ export function MusicAudioHost({ music }: { music?: MusicPlayback }) {
           overflow: 'hidden',
         }}
       />
-      {blocked && music?.playing && (
+      {blocked && (music?.playing || hasActiveAmbience) && (
         <button
           type="button"
           className="music-unlock-pill"
           onClick={unlockMusicPlayback}
-          title="Your browser paused automatic audio playback — click once to hear table music"
+          title="Your browser paused automatic audio playback — click once to hear table audio"
         >
-          🔊 Enable music{music.title ? `: ${music.title}` : ''}
+          🔊 Enable audio{music?.playing && music.title ? `: ${music.title}` : hasActiveAmbience ? ': Ambience' : ''}
         </button>
       )}
       {ytErr && music?.source === 'youtube' && (
