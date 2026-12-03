@@ -480,6 +480,8 @@ type Store = {
   clearInitiative: () => void;
   setRound: (round: number) => void;
   setHideDmRolls: (hide: boolean) => void;
+  setMusic: (payload: import('../../../shared/music').MusicSetPayload) => void;
+  setMapMusicBinding: (payload: import('../../../shared/music').MapMusicBinding) => void;
   rollDice: (payload: DiceRollPayload) => void;
   clearRollLog: () => void;
   /** Undo the DM's last destructive action (delete token/creature, cover fog). */
@@ -1766,6 +1768,8 @@ export const useStore = create<Store>((set, get) => {
   setRound: (round) => get().socket?.emit('initiative:setRound', { round }),
   setHideDmRolls: (hide) =>
     get().socket?.emit('session:setHideDmRolls', { hide }),
+  setMusic: (payload) => get().socket?.emit('music:set', payload),
+  setMapMusicBinding: (payload) => get().socket?.emit('music:setMapBinding', payload),
   rollDice: (payload) => get().socket?.emit('dice:roll', payload),
   clearRollLog: () => get().socket?.emit('dice:clearLog'),
   undo: () => get().socket?.emit('session:undo'),

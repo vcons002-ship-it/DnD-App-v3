@@ -42,6 +42,23 @@ import { publicUrl } from './tunnel.js';
 import { searchSrd, getSrd } from './creatures/srd.js';
 import { getCreatureBuilderContext } from './creatures/context.js';
 import {
+  ALLOWED_AUDIO_EXT,
+  ALLOWED_AUDIO_MIME,
+  MAX_AUDIO_BYTES,
+  deleteMusicTrack,
+  generateMusicTrackAI,
+  listMusicTracks,
+  musicDir,
+  saveUploadedMusicTrack,
+} from './music.js';
+import {
+  applyConstraintsToCreatureType,
+  resolveCreatureLookupConstraints,
+  sanitizeCreatureLookupConstraints,
+  templateMatchesConstraints,
+} from '../../shared/creatureGuide.js';
+import { scaleCreature, validCR } from '../../shared/creatureScaling.js';
+import {
   lookupCreatureAI,
   generateItemAI,
   generateShopItemsAI,
@@ -709,16 +726,58 @@ export function createApiRouter(io: IOServer): Router {
 
   // Full creature lookup: library first (a DM's saved/edited copy is
   // authoritative and shadows the SRD, matching search), then SRD, then Gemini.
+  // When the DM supplied CR / size / type / race choices in the creator form,
+  // honor them: only short-circuit to Library/SRD when it already matches, and
+  // otherwise ask AI to build the stat block to those constraints (falling back
+  // to a constraint-scaled Library/SRD copy if AI is unavailable).
   router.post('/creatures/lookup', async (req, res) => {
     if (!requireDm(req, res)) return; // DM autofill tool; may spend the Gemini key
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     if (!name) return res.status(400).json({ error: 'name required' });
-    const lib = getLibraryCreature(name);
-    if (lib) return res.json(lib);
-    const srd = getSrd(name);
-    if (srd) return res.json(srd);
-    const ai = await lookupCreatureAI(name);
+    const constraints = sanitizeCreatureLookupConstraints(req.body?.constraints);
+    const effective = resolveCreatureLookupConstraints(name, constraints);
+    const exact = getLibraryCreature(name) ?? getSrd(name);
+    if (exact && templateMatchesConstraints(exact, effective)) return res.json(exact);
+    const ai = await lookupCreatureAI(name, undefined, constraints);
     if (ai) return res.json(ai);
+    if (exact) {
+      let result = {
+        ...exact,
+        creatureType: applyConstraintsToCreatureType(exact.creatureType || '', effective),
+      };
+      if (
+        effective.level !== undefined &&
+        exact.level !== undefined &&
+        validCR(exact.level) &&
+        exact.level !== effective.level
+      ) {
+        const scaled = scaleCreature(
+          {
+            level: exact.level,
+            maxHp: exact.maxHp,
+            armorClass: exact.armorClass,
+            stats: exact.stats,
+            weapons: exact.weapons ?? [],
+            actions: exact.actions ?? [],
+            abilities: exact.abilities ?? [],
+            sheetAbilities: exact.sheetAbilities ?? [],
+          },
+          effective.level,
+        );
+        result = {
+          ...result,
+          level: effective.level,
+          maxHp: scaled.maxHp,
+          armorClass: scaled.armorClass,
+          stats: scaled.stats,
+          weapons: scaled.weapons,
+          actions: scaled.actions,
+          abilities: scaled.abilities,
+          sheetAbilities: scaled.sheetAbilities,
+        };
+      }
+      return res.json(result);
+    }
     return res.status(404).json({ error: 'Not found in SRD; AI unavailable.' });
   });
 
@@ -1018,6 +1077,93 @@ export function createApiRouter(io: IOServer): Router {
     // Reflect the new map to connected DM client(s) without touching players.
     broadcastSnapshots(io, session.id);
     res.status(201).json(map);
+  });
+
+  // ── Ambiance Music Library, Upload & Lyria 3 AI Generation ───────────────
+  const audioStorage = multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, musicDir()),
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname).toLowerCase();
+      cb(null, `${newId()}${ALLOWED_AUDIO_EXT.has(ext) ? ext : '.mp3'}`);
+    },
+  });
+  const uploadAudio = multer({
+    storage: audioStorage,
+    limits: { fileSize: MAX_AUDIO_BYTES },
+    fileFilter: (_req, file, cb) => {
+      const ext = path.extname(file.originalname).toLowerCase();
+      if (ALLOWED_AUDIO_EXT.has(ext) && (!file.mimetype || ALLOWED_AUDIO_MIME.has(file.mimetype.toLowerCase()) || file.mimetype === 'application/octet-stream')) {
+        cb(null, true);
+      } else {
+        cb(new Error('Unsupported audio format. Upload MP3, OGG, WAV, M4A, or WebM.'));
+      }
+    },
+  });
+
+  router.get('/music/tracks', (req, res) => {
+    if (!requireDm(req, res)) return;
+    res.json({ tracks: listMusicTracks(), geminiEnabled: geminiEnabled() });
+  });
+
+  router.post(
+    '/music/upload',
+    (req, res, next) => { if (requireDm(req, res)) next(); },
+    (req, res, next) => {
+      uploadAudio.single('file')(req, res, (err) => {
+        if (err) return res.status(400).json({ error: err instanceof Error ? err.message : 'Audio upload failed' });
+        next();
+      });
+    },
+    (req, res) => {
+      if (!req.file) return res.status(400).json({ error: 'Provide an audio file' });
+      const title =
+        (typeof req.body?.title === 'string' && req.body.title.trim()) ||
+        path.basename(req.file.originalname, path.extname(req.file.originalname)) ||
+        'Uploaded Track';
+      const mood = typeof req.body?.mood === 'string' ? req.body.mood : 'custom';
+      const rawTags = typeof req.body?.tags === 'string' ? req.body.tags : '';
+      const tags = rawTags
+        .split(',')
+        .map((t: string) => t.trim())
+        .filter(Boolean);
+      const track = saveUploadedMusicTrack({
+        title,
+        filename: req.file.filename,
+        mood: mood as import('../../shared/music.js').MusicMood,
+        tags,
+      });
+      res.status(201).json(track);
+    },
+  );
+
+  router.post('/music/generate', async (req, res) => {
+    if (!requireDm(req, res)) return;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const track = await generateMusicTrackAI({
+        title: typeof body.title === 'string' ? body.title : undefined,
+        mood: typeof body.mood === 'string' ? (body.mood as import('../../shared/music.js').MusicMood) : undefined,
+        customDescription: typeof body.customDescription === 'string' ? body.customDescription : undefined,
+        promptOverride: typeof body.promptOverride === 'string' ? body.promptOverride : undefined,
+        model: typeof body.model === 'string' ? (body.model as import('../../shared/music.js').LyriaModel) : undefined,
+        mapContext:
+          body.mapContext && typeof body.mapContext === 'object'
+            ? (body.mapContext as import('../../shared/music.js').MusicMapContext)
+            : undefined,
+        tags: Array.isArray(body.tags) ? body.tags.filter((t): t is string => typeof t === 'string') : undefined,
+      });
+      res.status(201).json(track);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Music generation failed';
+      res.status(502).json({ error: message });
+    }
+  });
+
+  router.delete('/music/tracks/:id', (req, res) => {
+    if (!requireDm(req, res)) return;
+    const ok = deleteMusicTrack(String(req.params.id));
+    if (!ok) return res.status(404).json({ error: 'Track not found' });
+    res.json({ ok: true });
   });
 
   return router;

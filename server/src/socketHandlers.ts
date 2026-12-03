@@ -28,6 +28,7 @@ import {evaluateWeaponRange} from '../../shared/weaponRange.js';
 import type {AbilityRollPayload} from '../../shared/types.js';
 import {isCommandSpell,commandWord,isStandardCommand,activeCommand} from '../../shared/commandSpell.js';
 import {castCommand,resolveCommandInstruction} from './commandSpell.js';
+import { maybeAutoSwitchMusic, setMapMusicBinding, updateSessionMusic } from './music.js';
 import {linkedSpellProfile,spellKey} from '../../shared/linkedSpells.js';
 import {spellcastingKeyFor} from '../../shared/spellExecution.js';
 import {spellcastingMod} from '../../shared/spellMath.js';
@@ -756,6 +757,7 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
       const sid = sessionId();
       if (!sid || !isDm() || !getMap(mapId)) return;
       setActiveMap(sid, mapId);
+      maybeAutoSwitchMusic(sid, mapId, (getSessionById(sid)?.combatRound ?? 0) > 0);
       afterChange();
     });
 
@@ -2822,6 +2824,7 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
       if (!before?.activeMapId || before.initiativePending) return;
       startCombat(sid, isConnected);
       if (!getSessionById(sid)?.initiativePending) afterRollCommit(()=>io.to(roomName(sid)).emit('fx:initiative', {mapId: before.activeMapId!}));
+      if ((getSessionById(sid)?.combatRound ?? 0) > 0) maybeAutoSwitchMusic(sid, before.activeMapId, true);
       afterChange();
     });
     on('initiative:rollMine', ({tokenId}) => {
@@ -2845,6 +2848,7 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
       rollAllInitiative(activeMapId);
       setActiveTurn(sid, firstInInitiative(activeMapId));
       setCombatRound(sid, 1);
+      maybeAutoSwitchMusic(sid, activeMapId, true);
       afterChange();
     });
 
@@ -2860,7 +2864,10 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
       const ses = getSessionById(sid);
       if (!ses?.activeTurnTokenId) {
         setActiveTurn(sid, firstInInitiative(activeMapId));
-        if (!ses?.combatRound) setCombatRound(sid, 1);
+        if (!ses?.combatRound) {
+          setCombatRound(sid, 1);
+          maybeAutoSwitchMusic(sid, activeMapId, true);
+        }
       }
       afterChange();
     });
@@ -2891,7 +2898,9 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
     on('initiative:clear', () => {
       const sid = sessionId();
       if (!sid || !isDm()) return;
+      const activeMapId = getSessionById(sid)?.activeMapId ?? null;
       clearInitiative(sid); // also zeroes the round counter
+      maybeAutoSwitchMusic(sid, activeMapId, false);
       afterChange();
     });
 
@@ -2900,7 +2909,28 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
     on('initiative:setRound', ({ round }) => {
       const sid = sessionId();
       if (!sid || !isDm() || !Number.isFinite(round)) return;
-      setCombatRound(sid, Math.min(999, Math.max(0, Math.round(round))));
+      const before = getSessionById(sid);
+      const nextRound = Math.min(999, Math.max(0, Math.round(round)));
+      setCombatRound(sid, nextRound);
+      if (before && ((before.combatRound === 0) !== (nextRound === 0))) {
+        maybeAutoSwitchMusic(sid, before.activeMapId ?? null, nextRound > 0);
+      }
+      afterChange();
+    });
+
+    on('music:set', (payload) => {
+      const sid = sessionId();
+      if (!sid || !isDm() || !payload || typeof payload !== 'object') return;
+      updateSessionMusic(sid, payload);
+      afterChange();
+    });
+
+    on('music:setMapBinding', (payload) => {
+      const sid = sessionId();
+      if (!sid || !isDm() || !payload || typeof payload.mapId !== 'string') return;
+      const map = getMap(payload.mapId);
+      if (!map || map.sessionId !== sid) return;
+      setMapMusicBinding(payload);
       afterChange();
     });
 

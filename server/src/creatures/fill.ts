@@ -17,6 +17,7 @@ import {
   updateMonster,
 } from '../sessions.js';
 import { generateCharacterAI, lookupCreatureAI } from './gemini.js';
+import { parseCreatureTypeParts, type CreatureLookupConstraints } from '../../../shared/creatureGuide.js';
 import { aiAvailable } from '../ai/gateway.js';
 import { parseRecharge } from '../../../shared/monsterAttacks.js';
 import { canonicalClassName } from '../../../shared/multiclass.js';
@@ -120,7 +121,19 @@ export async function aiFillCreature(monsterId: string): Promise<FillResult> {
   if (!m0) return { ok: false, reason: 'not-found' };
   if (!aiAvailable()) return { ok: false, reason: 'no-key' };
 
-  const tpl = await lookupCreatureAI(m0.name, { modelType: m0.modelType, modelColor: m0.modelColor, visualTags: m0.visualTags });
+  const constraints: CreatureLookupConstraints = {};
+  if (m0.level > 0) constraints.level = m0.level;
+  if (m0.creatureType?.trim()) {
+    const parts = parseCreatureTypeParts(m0.creatureType);
+    if (parts.size) constraints.size = parts.size;
+    if (parts.type) constraints.creatureType = parts.type;
+    if (parts.subtype) constraints.subtype = parts.subtype;
+  }
+  const tpl = await lookupCreatureAI(
+    m0.name,
+    { modelType: m0.modelType, modelColor: m0.modelColor, visualTags: m0.visualTags },
+    Object.keys(constraints).length ? constraints : undefined,
+  );
   if (!tpl) return { ok: false, reason: 'lookup-failed' };
 
   // Re-read AFTER the (multi-second) LLM call so DM edits made during the wait
