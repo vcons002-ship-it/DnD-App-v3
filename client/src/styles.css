@@ -2088,6 +2088,38 @@ details.sheet-actions-traits[open] > summary::before { content: '▾ '; }
 }
 .creator-lib-check { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
 .creator-lib-check input { width: auto; }
+.creator-ai-legend {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  font-size: 12px; color: #7dd3fc; background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 6px; padding: 5px 9px;
+}
+.creator-field-unfilled { color: #8a95a6 !important; }
+.creator-field-unfilled input,
+.creator-field-unfilled select,
+.creator-field-unfilled textarea {
+  color: #8a95a6; border-style: dashed; opacity: 0.82;
+}
+.creator-field-unfilled.sb-ability-edit {
+  border-color: rgba(148, 163, 184, 0.25); opacity: 0.78;
+}
+.creator-field-ai { color: #7dd3fc !important; }
+.creator-field-ai input,
+.creator-field-ai select,
+.creator-field-ai textarea {
+  border-color: #38bdf8 !important;
+  background: rgba(56, 189, 248, 0.11);
+  color: #e0f2fe;
+}
+.creator-field-ai.sb-ability-edit {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.11);
+}
+.creator-field-ai.sb-ability-edit .sb-ab-name { color: #7dd3fc; }
+.creator-section.creator-field-ai {
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.18);
+}
+.creator-section.creator-field-ai h3 { color: #7dd3fc; }
 
 /* Reference & Lore collapsible sidebar in Token Creator */
 .guide-panel .panel-section { gap: 8px; }
