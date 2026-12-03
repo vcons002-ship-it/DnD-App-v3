@@ -42,6 +42,13 @@ import { publicUrl } from './tunnel.js';
 import { searchSrd, getSrd } from './creatures/srd.js';
 import { getCreatureBuilderContext } from './creatures/context.js';
 import {
+  applyConstraintsToCreatureType,
+  resolveCreatureLookupConstraints,
+  sanitizeCreatureLookupConstraints,
+  templateMatchesConstraints,
+} from '../../shared/creatureGuide.js';
+import { scaleCreature, validCR } from '../../shared/creatureScaling.js';
+import {
   lookupCreatureAI,
   generateItemAI,
   generateShopItemsAI,
@@ -709,16 +716,58 @@ export function createApiRouter(io: IOServer): Router {
 
   // Full creature lookup: library first (a DM's saved/edited copy is
   // authoritative and shadows the SRD, matching search), then SRD, then Gemini.
+  // When the DM supplied CR / size / type / race choices in the creator form,
+  // honor them: only short-circuit to Library/SRD when it already matches, and
+  // otherwise ask AI to build the stat block to those constraints (falling back
+  // to a constraint-scaled Library/SRD copy if AI is unavailable).
   router.post('/creatures/lookup', async (req, res) => {
     if (!requireDm(req, res)) return; // DM autofill tool; may spend the Gemini key
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     if (!name) return res.status(400).json({ error: 'name required' });
-    const lib = getLibraryCreature(name);
-    if (lib) return res.json(lib);
-    const srd = getSrd(name);
-    if (srd) return res.json(srd);
-    const ai = await lookupCreatureAI(name);
+    const constraints = sanitizeCreatureLookupConstraints(req.body?.constraints);
+    const effective = resolveCreatureLookupConstraints(name, constraints);
+    const exact = getLibraryCreature(name) ?? getSrd(name);
+    if (exact && templateMatchesConstraints(exact, effective)) return res.json(exact);
+    const ai = await lookupCreatureAI(name, undefined, constraints);
     if (ai) return res.json(ai);
+    if (exact) {
+      let result = {
+        ...exact,
+        creatureType: applyConstraintsToCreatureType(exact.creatureType || '', effective),
+      };
+      if (
+        effective.level !== undefined &&
+        exact.level !== undefined &&
+        validCR(exact.level) &&
+        exact.level !== effective.level
+      ) {
+        const scaled = scaleCreature(
+          {
+            level: exact.level,
+            maxHp: exact.maxHp,
+            armorClass: exact.armorClass,
+            stats: exact.stats,
+            weapons: exact.weapons ?? [],
+            actions: exact.actions ?? [],
+            abilities: exact.abilities ?? [],
+            sheetAbilities: exact.sheetAbilities ?? [],
+          },
+          effective.level,
+        );
+        result = {
+          ...result,
+          level: effective.level,
+          maxHp: scaled.maxHp,
+          armorClass: scaled.armorClass,
+          stats: scaled.stats,
+          weapons: scaled.weapons,
+          actions: scaled.actions,
+          abilities: scaled.abilities,
+          sheetAbilities: scaled.sheetAbilities,
+        };
+      }
+      return res.json(result);
+    }
     return res.status(404).json({ error: 'Not found in SRD; AI unavailable.' });
   });
 

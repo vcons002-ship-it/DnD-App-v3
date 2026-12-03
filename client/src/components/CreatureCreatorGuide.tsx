@@ -12,6 +12,7 @@ import {
   compareToCrBenchmark,
   crGuidanceFor,
   formatCreatureTypeParts,
+  matchCreatureDraftToCr,
   type CreatorField,
 } from '../../../shared/creatureGuide';
 import { crLabel } from '../../../shared/creatureScaling';
@@ -94,7 +95,7 @@ export function CreatureCreatorGuide({
         const params = new URLSearchParams();
         if (draft.name.trim()) params.set('name', draft.name.trim());
         if (creatureTypeString.trim()) params.set('creatureType', creatureTypeString.trim());
-        if (draft.kind === 'creature') params.set('cr', String(draft.level));
+        if (draft.kind === 'creature' && draft.level !== undefined) params.set('cr', String(draft.level));
         if (tagsKey) params.set('tags', tagsKey);
         params.set('field', activeField);
         if (searchQuery.trim()) params.set('q', searchQuery.trim());
@@ -115,8 +116,9 @@ export function CreatureCreatorGuide({
   }, [draft.name, creatureTypeString, draft.kind, draft.level, tagsKey, activeField, searchQuery]);
 
   const guide = FIELD_GUIDES[activeField];
-  const crBench = crGuidanceFor(draft.level);
-  const balance = compareToCrBenchmark(draft.level, draft.maxHp, draft.armorClass);
+  const effectiveCr = draft.level ?? 1;
+  const crBench = crGuidanceFor(effectiveCr);
+  const balance = compareToCrBenchmark(effectiveCr, draft.maxHp, draft.armorClass);
 
   const selectedTypeInfo =
     CREATURE_TYPES.find((t) => t.id === draft.baseType.toLowerCase()) ?? null;
@@ -283,12 +285,12 @@ export function CreatureCreatorGuide({
                   onClick={() =>
                     onApplyPatch((p) => ({
                       ...p,
-                      maxHp: crBench.hpMid,
-                      armorClass: crBench.ac,
+                      level: effectiveCr,
+                      ...matchCreatureDraftToCr(effectiveCr, p),
                     }))
                   }
                 >
-                  Apply CR {crBench.label} HP ({crBench.hpMid}) &amp; AC ({crBench.ac})
+                  Apply CR {crBench.label} HP ({crBench.hpMid}), AC ({crBench.ac}), Stats &amp; Attacks
                 </button>
               </div>
             </div>

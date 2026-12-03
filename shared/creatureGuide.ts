@@ -1,6 +1,6 @@
 import { profBonusForCR } from './combatMath.js';
-import { CHALLENGE_RATINGS, crLabel } from './creatureScaling.js';
-import type { Disposition, ObjectKind } from './types.js';
+import { CHALLENGE_RATINGS, crLabel, scaleCreature, validCR } from './creatureScaling.js';
+import type { CreatureAbility, Disposition, ObjectKind, SheetAbility, Weapon } from './types.js';
 
 export type CreatorField =
   | 'identity'
@@ -345,7 +345,7 @@ export const OBJECT_KIND_GUIDE: Record<ObjectKind, { label: string; summary: str
 
 export const DISPOSITION_GUIDE: Record<Disposition, { label: string; summary: string }> = {
   enemy: { label: 'Enemy (Red)', summary: 'Hostile combatant; HP/AC/saves stay hidden from players.' },
-  neutral: { label: 'Neutral (Amber)', summary: 'Bystander, NPC, or interactive object; name & state visible when in sight.' },
+  neutral: { label: 'Neutral (Slate)', summary: 'Bystander, NPC, or interactive object; name & state visible when in sight.' },
   friendly: { label: 'Friendly (Green)', summary: 'Ally, mount, or companion; players can move friendly creature tokens.' },
 };
 
@@ -453,4 +453,410 @@ export function formatCreatureTypeParts(parts: { size: string; type: string; sub
   const sub = parts.subtype.trim();
   const base = [size, type].filter(Boolean).join(' ');
   return sub ? `${base} (${sub})` : base;
+}
+
+export type CreatureLookupConstraints = {
+  level?: number;
+  size?: string;
+  creatureType?: string;
+  subtype?: string;
+};
+
+const SUBTYPE_TITLE_ALIASES: ReadonlyArray<readonly [string, RegExp]> = [
+  ['goblinoid', /\b(goblinoid|goblin|goblins|hobgoblin|hobgoblins|bugbear|bugbears)\b/i],
+  ['orc', /\b(orc|orcs|half-orc|half-orcs)\b/i],
+  ['elf', /\b(elf|elves|elven|high elf|wood elf|half-elf)\b/i],
+  ['drow', /\b(drow)\b/i],
+  ['dwarf', /\b(dwarf|dwarves|dwarven)\b/i],
+  ['human', /\b(human|humans)\b/i],
+  ['kobold', /\b(kobold|kobolds)\b/i],
+  ['gnoll', /\b(gnoll|gnolls)\b/i],
+  ['tiefling', /\b(tiefling|tieflings)\b/i],
+  ['dragonborn', /\b(dragonborn)\b/i],
+  ['gnome', /\b(gnome|gnomes)\b/i],
+  ['halfling', /\b(halfling|halflings)\b/i],
+  ['lizardfolk', /\b(lizardfolk)\b/i],
+  ['devil', /\b(devil|devils)\b/i],
+  ['demon', /\b(demon|demons)\b/i],
+  ['shapechanger', /\b(shapechanger|doppelganger|mimic)\b/i],
+  ['lycanthrope', /\b(lycanthrope|werewolf|werewolves|werebear|wererat|weretiger|wereboar)\b/i],
+  ['gith', /\b(gith|githyanki|githzerai)\b/i],
+];
+
+function parseExplicitCrFromTitle(title: string): number | undefined {
+  const m = title.match(/\b(?:cr|challenge(?:\s+rating)?)\s*(\d+\s*\/\s*\d+|\d+(?:\.\d+)?)\b/i);
+  if (!m) return undefined;
+  const raw = m[1].replace(/\s+/g, '');
+  let num: number;
+  if (raw.includes('/')) {
+    const [a, b] = raw.split('/').map(Number);
+    num = b ? a / b : NaN;
+  } else {
+    num = Number(raw);
+  }
+  return Number.isFinite(num) && validCR(num) ? num : undefined;
+}
+
+function parseExplicitSizeFromTitle(title: string): string | undefined {
+  const re = new RegExp(`\\b(${CREATURE_SIZES.map((s) => s.name).join('|')})\\b`, 'i');
+  const m = title.match(re);
+  if (!m) return undefined;
+  return CREATURE_SIZES.find((s) => s.name.toLowerCase() === m[1].toLowerCase())?.name;
+}
+
+function parseExplicitTypeFromTitle(title: string): string | undefined {
+  const re = new RegExp(`\\b(${CREATURE_TYPES.map((t) => t.id).join('|')})\\b`, 'i');
+  const m = title.match(re);
+  return m ? m[1].toLowerCase() : undefined;
+}
+
+function parseExplicitSubtypesFromTitle(title: string): string[] {
+  const found: string[] = [];
+  for (const [id, re] of SUBTYPE_TITLE_ALIASES) {
+    if (re.test(title)) found.push(id);
+  }
+  return found;
+}
+
+/** Validate and normalize raw constraint payloads from API requests. */
+export function sanitizeCreatureLookupConstraints(raw: unknown): CreatureLookupConstraints | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: CreatureLookupConstraints = {};
+  if (obj.level !== undefined && obj.level !== null && obj.level !== '') {
+    const n = Number(obj.level);
+    if (Number.isFinite(n) && validCR(n)) out.level = n;
+  }
+  if (typeof obj.size === 'string' && obj.size.trim()) {
+    const matched = CREATURE_SIZES.find((s) => s.name.toLowerCase() === obj.size!.toString().trim().toLowerCase());
+    if (matched) out.size = matched.name;
+  }
+  if (typeof obj.creatureType === 'string' && obj.creatureType.trim()) {
+    out.creatureType = obj.creatureType.trim().toLowerCase();
+  }
+  if (typeof obj.subtype === 'string' && obj.subtype.trim()) {
+    out.subtype = obj.subtype.trim();
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * Keep DM-specified constraints unless the creature title/description explicitly
+ * specifies a different value for that field (e.g. "Huge undead goblin, CR 5").
+ */
+export function resolveCreatureLookupConstraints(
+  title: string,
+  constraints?: CreatureLookupConstraints,
+): CreatureLookupConstraints {
+  if (!constraints) return {};
+  const out: CreatureLookupConstraints = {};
+  const q = title.trim();
+
+  if (constraints.level !== undefined && validCR(constraints.level)) {
+    const explicitCr = parseExplicitCrFromTitle(q);
+    if (explicitCr === undefined || explicitCr === constraints.level) {
+      out.level = constraints.level;
+    }
+  }
+  if (constraints.size?.trim()) {
+    const explicitSize = parseExplicitSizeFromTitle(q);
+    if (!explicitSize || explicitSize.toLowerCase() === constraints.size.trim().toLowerCase()) {
+      const canonical = CREATURE_SIZES.find((s) => s.name.toLowerCase() === constraints.size!.trim().toLowerCase());
+      out.size = canonical ? canonical.name : constraints.size.trim();
+    }
+  }
+  if (constraints.creatureType?.trim()) {
+    const explicitType = parseExplicitTypeFromTitle(q);
+    const wanted = constraints.creatureType.trim().toLowerCase();
+    if (!explicitType || explicitType === wanted) {
+      out.creatureType = wanted;
+    }
+  }
+  if (constraints.subtype?.trim()) {
+    const wanted = constraints.subtype.trim();
+    const wantedLower = wanted.toLowerCase();
+    const explicitSubtypes = parseExplicitSubtypesFromTitle(q);
+    const titleMentionsWanted =
+      explicitSubtypes.includes(wantedLower) ||
+      new RegExp(`\\b${wantedLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(q);
+    if (explicitSubtypes.length === 0 || titleMentionsWanted) {
+      out.subtype = wanted;
+    }
+  }
+  return out;
+}
+
+/** Check whether an existing Library/SRD template already satisfies every effective DM constraint. */
+export function templateMatchesConstraints(
+  template: { level?: number; creatureType?: string },
+  effective: CreatureLookupConstraints,
+): boolean {
+  if (effective.level !== undefined && template.level !== effective.level) return false;
+  if (effective.size || effective.creatureType || effective.subtype) {
+    const parts = parseCreatureTypeParts(template.creatureType || '');
+    if (effective.size && parts.size.toLowerCase() !== effective.size.toLowerCase()) return false;
+    if (effective.creatureType && parts.type.toLowerCase() !== effective.creatureType.toLowerCase()) return false;
+    if (effective.subtype && parts.subtype.toLowerCase() !== effective.subtype.toLowerCase()) return false;
+  }
+  return true;
+}
+
+/** Enforce effective size, creatureType, and subtype on a creatureType string without losing unspecified parts. */
+export function applyConstraintsToCreatureType(
+  rawCreatureType: string,
+  effective: CreatureLookupConstraints,
+): string {
+  if (!effective.size && !effective.creatureType && !effective.subtype) return rawCreatureType;
+  const parts = parseCreatureTypeParts(rawCreatureType || '');
+  return formatCreatureTypeParts({
+    size: effective.size ?? parts.size,
+    type: effective.creatureType ?? parts.type,
+    subtype: effective.subtype ?? parts.subtype,
+  });
+}
+
+const STAT_KEYS = ['STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA'] as const;
+
+/** Suggest CR-appropriate ability scores while preserving the creature's type/archetype emphasis. */
+export function suggestStatsForCr(
+  cr: number,
+  opts?: { baseType?: string; currentStats?: Record<string, number> },
+): Record<string, number> {
+  const b = crGuidanceFor(cr);
+  const baseType = (opts?.baseType ?? '').trim().toLowerCase();
+  const primaryMod =
+    cr <= 0
+      ? 0
+      : Math.min(10, Math.max(1, Math.round(b.attackBonus - b.profBonus + (cr >= 5 ? 0.5 : 0))));
+  const primaryScore = Math.min(30, Math.max(10, 10 + primaryMod * 2));
+  const conScore = Math.min(30, Math.max(10, primaryScore - (cr >= 4 ? 2 : 0)));
+  const secondaryScore = Math.min(26, Math.max(10, 10 + Math.max(0, primaryMod - 1) * 2));
+  const mentalBase = Math.min(22, Math.max(10, 10 + Math.floor(Math.max(0, cr) / 6) * 2));
+
+  // Detect whether current stats lean DEX or mental (e.g. from an archetype preset).
+  const cur = opts?.currentStats;
+  const curPrimary = cur
+    ? STAT_KEYS.reduce((best, k) => ((cur[k] ?? 10) > (cur[best] ?? 10) ? k : best), 'STR' as (typeof STAT_KEYS)[number])
+    : 'STR';
+  const hasCustomEmphasis = cur && (cur[curPrimary] ?? 10) >= 14;
+
+  const isCasterType = baseType === 'fey' || baseType === 'celestial' || baseType === 'aberration';
+  const isLowIntType = baseType === 'beast' || baseType === 'ooze' || baseType === 'plant';
+
+  let str = primaryScore;
+  let dex = secondaryScore;
+  let con = conScore;
+  let int = isLowIntType ? Math.min(4, cur?.INT ?? 3) : mentalBase;
+  let wis = Math.min(24, Math.max(10, mentalBase + (baseType === 'beast' ? 2 : 0)));
+  let cha = isLowIntType ? Math.min(6, cur?.CHA ?? 5) : mentalBase;
+
+  if (hasCustomEmphasis && curPrimary === 'DEX') {
+    dex = primaryScore;
+    str = Math.min(secondaryScore, 14);
+  } else if (hasCustomEmphasis && (curPrimary === 'INT' || curPrimary === 'WIS' || curPrimary === 'CHA')) {
+    str = Math.min(12, secondaryScore);
+    dex = secondaryScore;
+    if (curPrimary === 'INT') int = primaryScore;
+    else if (curPrimary === 'WIS') wis = primaryScore;
+    else cha = primaryScore;
+  } else if (isCasterType) {
+    str = Math.min(14, secondaryScore);
+    dex = secondaryScore;
+    cha = primaryScore;
+    wis = Math.max(wis, secondaryScore);
+  }
+
+  return { STR: str, DEX: dex, CON: con, INT: int, WIS: wis, CHA: cha };
+}
+
+function formatDamageDiceForTarget(targetAvg: number, mod: number, cr: number): string {
+  const safeAvg = Math.max(1, targetAvg);
+  if (safeAvg <= 2) return String(Math.max(1, Math.round(safeAvg)));
+  const sides = cr >= 11 ? 10 : cr >= 1 ? 8 : 6;
+  const dieAvg = (sides + 1) / 2;
+  const diceBudget = Math.max(dieAvg, safeAvg - mod);
+  const count = Math.max(1, Math.min(12, Math.round(diceBudget / dieAvg)));
+  const bonus = Math.round(safeAvg - count * dieAvg);
+  if (bonus > 0) return `${count}d${sides}+${bonus}`;
+  if (bonus < 0) return `${count}d${sides}${bonus}`;
+  return `${count}d${sides}`;
+}
+
+export type SuggestedCrAttack = {
+  attackCount: number;
+  attackName: string;
+  damageType: string;
+  attackBonus: number;
+  damageExpr: string;
+  actions: CreatureAbility[];
+};
+
+/** Build a ready-to-roll CR-matched signature attack (plus Multiattack for CR 3+). */
+export function suggestAttackForCr(
+  cr: number,
+  opts?: { baseType?: string; stats?: Record<string, number> },
+): SuggestedCrAttack {
+  const b = crGuidanceFor(cr);
+  const baseType = (opts?.baseType ?? '').trim().toLowerCase();
+  const dprMid = Math.max(1, Math.round((b.dprMin + b.dprMax) / 2));
+  const attackCount = cr >= 11 ? 3 : cr >= 3 ? 2 : 1;
+  const perHit = Math.max(1, Math.round(dprMid / attackCount));
+  const stats = opts?.stats;
+  const physMod = stats
+    ? Math.max(Math.floor(((stats.STR ?? 10) - 10) / 2), Math.floor(((stats.DEX ?? 10) - 10) / 2))
+    : Math.max(0, b.attackBonus - b.profBonus);
+  const damageExpr = formatDamageDiceForTarget(perHit, physMod, cr);
+
+  const [attackName, damageType] =
+    baseType === 'beast' || baseType === 'dragon' || baseType === 'monstrosity'
+      ? ['Bite', 'piercing']
+      : baseType === 'ooze'
+        ? ['Pseudopod', 'acid']
+        : baseType === 'giant' || baseType === 'construct' || baseType === 'elemental' || baseType === 'plant'
+          ? ['Slam', 'bludgeoning']
+          : baseType === 'undead' || baseType === 'fiend'
+            ? ['Claw', 'slashing']
+            : baseType === 'celestial'
+              ? ['Radiant Blade', 'radiant']
+              : baseType === 'aberration' || baseType === 'fey'
+                ? ['Arcane Strike', 'psychic']
+                : ['Longsword', 'slashing'];
+
+  const hitAction: CreatureAbility = {
+    name: attackName,
+    description: `+${b.attackBonus} to hit, reach 5 ft., ${damageExpr} ${damageType} damage.`,
+  };
+  const actions: CreatureAbility[] =
+    attackCount >= 2
+      ? [
+          {
+            name: 'Multiattack',
+            description: `The creature makes ${attackCount} ${attackName} attacks.`,
+          },
+          hitAction,
+        ]
+      : [hitAction];
+
+  return {
+    attackCount,
+    attackName,
+    damageType,
+    attackBonus: b.attackBonus,
+    damageExpr,
+    actions,
+  };
+}
+
+/**
+ * Non-AI CR auto-matcher: aligns HP, AC, ability scores, and attacks/actions
+ * to the DMG benchmark for `targetCr`.
+ */
+export function matchCreatureDraftToCr(
+  targetCr: number,
+  current: {
+    level?: number;
+    maxHp: number;
+    armorClass: number;
+    baseType?: string;
+    stats: Record<string, number>;
+    weapons: Weapon[];
+    actions: CreatureAbility[];
+    abilities: CreatureAbility[];
+    sheetAbilities: SheetAbility[];
+  },
+): {
+  maxHp: number;
+  armorClass: number;
+  stats: Record<string, number>;
+  weapons: Weapon[];
+  actions: CreatureAbility[];
+  abilities: CreatureAbility[];
+  sheetAbilities: SheetAbility[];
+} {
+  const b = crGuidanceFor(targetCr);
+  const nextStats = suggestStatsForCr(targetCr, {
+    baseType: current.baseType,
+    currentStats: current.stats,
+  });
+
+  const hasExistingAttacks =
+    current.weapons.length > 0 || current.actions.some((a) => a.name.trim() || a.description.trim());
+
+  if (!hasExistingAttacks) {
+    const suggested = suggestAttackForCr(targetCr, {
+      baseType: current.baseType,
+      stats: nextStats,
+    });
+    return {
+      maxHp: b.hpMid,
+      armorClass: b.ac,
+      stats: nextStats,
+      weapons: [],
+      actions: suggested.actions,
+      abilities: current.abilities,
+      sheetAbilities: current.sheetAbilities,
+    };
+  }
+
+  // Scale existing weapons/actions/sheetAbilities when transitioning from a known CR,
+  // or refresh attack bonuses & save DCs directly to the target CR benchmark.
+  if (current.level !== undefined && validCR(current.level) && current.level !== targetCr && validCR(targetCr)) {
+    const scaled = scaleCreature(
+      {
+        level: current.level,
+        maxHp: current.maxHp,
+        armorClass: current.armorClass,
+        stats: current.stats,
+        weapons: current.weapons,
+        actions: current.actions,
+        abilities: current.abilities,
+        sheetAbilities: current.sheetAbilities,
+      },
+      targetCr,
+    );
+    return {
+      maxHp: b.hpMid,
+      armorClass: b.ac,
+      stats: nextStats,
+      weapons: scaled.weapons,
+      actions: scaled.actions,
+      abilities: scaled.abilities,
+      sheetAbilities: scaled.sheetAbilities,
+    };
+  }
+
+  // Same CR (or previously blank CR) with existing actions/weapons: retarget hit bonus & save DC.
+  const retargetText = (desc: string) =>
+    desc
+      .replace(/([+-]\d+)\s+to hit/gi, `+${b.attackBonus} to hit`)
+      .replace(/\bDC\s+(\d+)/gi, `DC ${b.saveDc}`);
+  return {
+    maxHp: b.hpMid,
+    armorClass: b.ac,
+    stats: nextStats,
+    weapons: current.weapons.map((w) => ({ ...w, attackBonus: b.attackBonus })),
+    actions: current.actions.map((a) => ({
+      ...a,
+      description: retargetText(a.description),
+      roll: a.roll
+        ? {
+            ...a.roll,
+            ...(a.roll.kind === 'attack' ? { attackBonus: b.attackBonus } : {}),
+            ...(a.roll.kind === 'save' ? { dc: b.saveDc } : {}),
+          }
+        : undefined,
+    })),
+    abilities: current.abilities,
+    sheetAbilities: current.sheetAbilities.map((s) => ({
+      ...s,
+      description: retargetText(s.description),
+      roll: s.roll
+        ? {
+            ...s.roll,
+            ...(s.roll.kind === 'attack' ? { attackBonus: b.attackBonus } : {}),
+            ...(s.roll.kind === 'save' ? { dc: b.saveDc } : {}),
+          }
+        : undefined,
+    })),
+  };
 }

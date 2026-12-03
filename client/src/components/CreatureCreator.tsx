@@ -6,7 +6,10 @@ import {
   OBJECT_KIND_GUIDE,
   crGuidanceFor,
   formatCreatureTypeParts,
+  matchCreatureDraftToCr,
   parseCreatureTypeParts,
+  suggestAttackForCr,
+  type CreatureLookupConstraints,
   type CreatorField,
 } from '../../../shared/creatureGuide';
 import { CHALLENGE_RATINGS, crLabel, type CreatureBaseline } from '../../../shared/creatureScaling';
@@ -40,7 +43,7 @@ export type CreatureDraft = {
   baseType: string;
   subtype: string;
   disposition: Disposition;
-  level: number;
+  level: number | undefined;
   maxHp: number;
   armorClass: number;
   speed: string;
@@ -76,11 +79,11 @@ export function createDefaultDraft(): CreatureDraft {
     objectKind: 'chest',
     objectDc: 12,
     name: '',
-    size: 'Medium',
-    baseType: 'humanoid',
+    size: '',
+    baseType: '',
     subtype: '',
     disposition: 'enemy',
-    level: 1,
+    level: undefined,
     maxHp: 32,
     armorClass: 13,
     speed: '30 ft.',
@@ -154,8 +157,8 @@ export function payloadFromDraft(draft: CreatureDraft): MonsterCreatePayload {
   const creatureType = isObject
     ? draft.objectKind
     : formatCreatureTypeParts({
-        size: draft.size,
-        type: draft.baseType,
+        size: draft.size || 'Medium',
+        type: draft.baseType || 'humanoid',
         subtype: draft.subtype,
       });
 
@@ -170,7 +173,7 @@ export function payloadFromDraft(draft: CreatureDraft): MonsterCreatePayload {
           objectDc: Math.max(1, draft.objectDc || 12),
         }
       : {
-          level: draft.level,
+          level: draft.level ?? 1,
           armorClass: Math.max(0, draft.armorClass || 0),
           speed: draft.speed.trim() || '30 ft.',
           ...(draft.darkvisionFt && draft.darkvisionFt > 0
@@ -233,6 +236,8 @@ export function CreatureCreator({
 
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
+  const [aiFields, setAiFields] = useState<ReadonlySet<string>>(() => new Set());
+  const [editedFields, setEditedFields] = useState<ReadonlySet<string>>(() => new Set());
   const [tagsInput, setTagsInput] = useState(draft.visualTags.join(', '));
   const [resInput, setResInput] = useState(draft.resistances.join(', '));
   const [immInput, setImmInput] = useState(draft.immunities.join(', '));
@@ -240,6 +245,36 @@ export function CreatureCreator({
   const [attackPickerOpen, setAttackPickerOpen] = useState(false);
   const [attackQuery, setAttackQuery] = useState('');
   const [naturalAttacks, setNaturalAttacks] = useState<NaturalAttackHit[]>([]);
+
+  const markEdited = (...keys: string[]) => {
+    setEditedFields((prev) => {
+      const next = new Set(prev);
+      for (const k of keys) next.add(k);
+      return next;
+    });
+    setAiFields((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set(prev);
+      for (const k of keys) {
+        if (next.delete(k)) changed = true;
+      }
+      return changed ? next : prev;
+    });
+  };
+
+  const fieldClass = (key: string, unfilled: boolean): string => {
+    if (aiFields.has(key)) return 'creator-field-ai';
+    if (unfilled && !editedFields.has(key) && draft.source === 'manual') return 'creator-field-unfilled';
+    return '';
+  };
+
+  const handleReset = () => {
+    setAiPrompt('');
+    setAiFields(new Set());
+    setEditedFields(new Set());
+    onReset();
+  };
 
   useEffect(() => {
     setTagsInput(draft.visualTags.join(', '));
@@ -279,17 +314,60 @@ export function CreatureCreator({
     setAiLoading(true);
     setGlobalAiBusy(true);
     notify(`✨ Looking up "${q}"…`);
+    const constraints: CreatureLookupConstraints = {};
+    if (draft.kind === 'creature') {
+      if (draft.level !== undefined) constraints.level = draft.level;
+      if (draft.size.trim()) constraints.size = draft.size.trim();
+      if (draft.baseType.trim()) constraints.creatureType = draft.baseType.trim();
+      if (draft.subtype.trim()) constraints.subtype = draft.subtype.trim();
+    }
     try {
       const res = await apiFetch('/api/creatures/lookup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: q }),
+        body: JSON.stringify({
+          name: q,
+          ...(Object.keys(constraints).length ? { constraints } : {}),
+        }),
       });
       if (res.ok) {
         const tmpl = (await res.json()) as CreatureTemplate;
-        onChange((prev) => ({
-          ...draftFromTemplate(tmpl),
-          saveToLibrary: prev.saveToLibrary,
+        const filled = draftFromTemplate(tmpl);
+        const changed = new Set<string>();
+        const prev = draft;
+        if (filled.name !== prev.name) changed.add('name');
+        if (filled.size !== prev.size) changed.add('size');
+        if (filled.baseType !== prev.baseType) changed.add('baseType');
+        if (filled.subtype !== prev.subtype) changed.add('subtype');
+        if (filled.level !== prev.level) changed.add('level');
+        if (filled.maxHp !== prev.maxHp || !editedFields.has('maxHp')) changed.add('maxHp');
+        if (filled.armorClass !== prev.armorClass || !editedFields.has('armorClass')) changed.add('armorClass');
+        if (filled.speed !== prev.speed) changed.add('speed');
+        if (filled.darkvisionFt !== prev.darkvisionFt) changed.add('darkvisionFt');
+        for (const ab of ABILITIES) {
+          if ((filled.stats[ab] ?? 10) !== (prev.stats[ab] ?? 10) || !editedFields.has(ab)) {
+            changed.add(ab);
+          }
+        }
+        if (filled.resistances.join(',') !== prev.resistances.join(',')) changed.add('resistances');
+        if (filled.immunities.join(',') !== prev.immunities.join(',')) changed.add('immunities');
+        if (filled.weaknesses.join(',') !== prev.weaknesses.join(',')) changed.add('weaknesses');
+        if (filled.modelType !== prev.modelType) changed.add('modelType');
+        if (filled.modelColor !== prev.modelColor) changed.add('modelColor');
+        if (filled.visualTags.join(',') !== prev.visualTags.join(',')) changed.add('visualTags');
+        if (
+          filled.weapons.length !== prev.weapons.length ||
+          filled.actions.length !== prev.actions.length ||
+          filled.abilities.length !== prev.abilities.length ||
+          filled.sheetAbilities.length !== prev.sheetAbilities.length
+        ) {
+          changed.add('actions');
+        }
+        setAiFields(changed);
+        onChange((p) => ({
+          ...filled,
+          disposition: p.disposition,
+          saveToLibrary: p.saveToLibrary,
         }));
         notify(`✨ Filled "${tmpl.name}" (${tmpl.source.toUpperCase()}) — review & customize below.`);
       } else {
@@ -304,7 +382,7 @@ export function CreatureCreator({
     }
   };
 
-  const crBench = crGuidanceFor(draft.level);
+  const crBench = crGuidanceFor(draft.level ?? 1);
 
   const toggleDamageTag = (field: 'resistances' | 'immunities' | 'weaknesses', dmg: string) => {
     onFocusField('damage');
@@ -353,7 +431,7 @@ export function CreatureCreator({
               Build a custom creature, NPC, or interactive object with live D&amp;D rulebook guidance and similar creatures in the right panel.
             </p>
           </div>
-          <button type="button" className="btn tiny" onClick={onReset} disabled={busy}>
+          <button type="button" className="btn tiny" onClick={handleReset} disabled={busy}>
             ↺ Clear draft
           </button>
         </div>
@@ -379,6 +457,14 @@ export function CreatureCreator({
               {aiLoading ? '✨ Filling…' : aiAvailable ? '✨ Auto-fill (SRD / AI)' : '🔍 Auto-fill (SRD)'}
             </button>
           </div>
+          {aiFields.size > 0 && (
+            <div className="creator-ai-legend" role="status">
+              <span>✨ Highlighted fields were filled or changed by auto-fill. Editing any field clears its highlight.</span>
+              <button type="button" className="btn tiny" onClick={() => setAiFields(new Set())}>
+                Clear highlights
+              </button>
+            </div>
+          )}
         </section>
 
         {/* Token Mode & Disposition */}
@@ -427,7 +513,7 @@ export function CreatureCreator({
                 }
               >
                 <option value="enemy">Enemy (red)</option>
-                <option value="neutral">Neutral (amber)</option>
+                <option value="neutral">Neutral (slate)</option>
                 <option value="friendly">Friendly (green)</option>
               </select>
             </label>
@@ -474,25 +560,32 @@ export function CreatureCreator({
         <section className="creator-section" onFocus={() => onFocusField('identity')}>
           <h3>{draft.kind === 'object' ? 'Object Identity' : 'Identity, Size & Creature Type'}</h3>
           <div className="creator-row">
-            <label className="creator-grow">
+            <label className={`creator-grow ${fieldClass('name', !draft.name.trim())}`}>
               Name
               <input
                 placeholder={draft.kind === 'object' ? 'e.g. Iron Chest, Poison Dart Trap' : 'e.g. Hobgoblin Warlord, Shadow Hound'}
                 value={draft.name}
                 onFocus={() => onFocusField('identity')}
-                onChange={(e) => onChange((prev) => ({ ...prev, name: e.target.value }))}
+                onChange={(e) => {
+                  markEdited('name');
+                  onChange((prev) => ({ ...prev, name: e.target.value }));
+                }}
               />
             </label>
 
             {draft.kind === 'creature' && (
               <>
-                <label>
+                <label className={fieldClass('size', !draft.size)}>
                   Size
                   <select
                     value={draft.size}
                     onFocus={() => onFocusField('identity')}
-                    onChange={(e) => onChange((prev) => ({ ...prev, size: e.target.value }))}
+                    onChange={(e) => {
+                      markEdited('size');
+                      onChange((prev) => ({ ...prev, size: e.target.value }));
+                    }}
                   >
+                    <option value="">— Blank (AI chooses) —</option>
                     {CREATURE_SIZES.map((s) => (
                       <option key={s.name} value={s.name}>
                         {s.name} ({s.spaceFt})
@@ -500,13 +593,17 @@ export function CreatureCreator({
                     ))}
                   </select>
                 </label>
-                <label>
+                <label className={fieldClass('baseType', !draft.baseType)}>
                   Creature type
                   <select
-                    value={CREATURE_TYPES.some((t) => t.id === draft.baseType) ? draft.baseType : 'humanoid'}
+                    value={CREATURE_TYPES.some((t) => t.id === draft.baseType) ? draft.baseType : ''}
                     onFocus={() => onFocusField('identity')}
-                    onChange={(e) => onChange((prev) => ({ ...prev, baseType: e.target.value }))}
+                    onChange={(e) => {
+                      markEdited('baseType');
+                      onChange((prev) => ({ ...prev, baseType: e.target.value }));
+                    }}
                   >
+                    <option value="">— Blank (AI chooses) —</option>
                     {CREATURE_TYPES.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.label}
@@ -514,14 +611,17 @@ export function CreatureCreator({
                     ))}
                   </select>
                 </label>
-                <label>
+                <label className={fieldClass('subtype', !draft.subtype.trim())}>
                   Race / subtype <span className="muted">(optional)</span>
                   <input
                     list="creator-subtype-options"
                     placeholder="e.g. goblinoid, elf, devil"
                     value={draft.subtype}
                     onFocus={() => onFocusField('identity')}
-                    onChange={(e) => onChange((prev) => ({ ...prev, subtype: e.target.value }))}
+                    onChange={(e) => {
+                      markEdited('subtype');
+                      onChange((prev) => ({ ...prev, subtype: e.target.value }));
+                    }}
                   />
                   <datalist id="creator-subtype-options">
                     {CREATURE_SUBTYPES.map((s) => (
@@ -534,7 +634,11 @@ export function CreatureCreator({
           </div>
           {draft.kind === 'creature' && (
             <p className="hint">
-              Formatted type: <strong>{formatCreatureTypeParts({ size: draft.size, type: draft.baseType, subtype: draft.subtype })}</strong>
+              Formatted type:{' '}
+              <strong>
+                {formatCreatureTypeParts({ size: draft.size, type: draft.baseType, subtype: draft.subtype }) ||
+                  'Blank (AI chooses on fill, or Medium humanoid on save)'}
+              </strong>
             </p>
           )}
         </section>
@@ -545,13 +649,20 @@ export function CreatureCreator({
             <section className="creator-section">
               <h3>Challenge Rating, Defenses &amp; Senses</h3>
               <div className="creator-row">
-                <label onFocus={() => onFocusField('cr')}>
+                <label className={fieldClass('level', draft.level === undefined)} onFocus={() => onFocusField('cr')}>
                   Challenge Rating
                   <select
-                    value={String(draft.level)}
+                    value={draft.level === undefined ? '' : String(draft.level)}
                     onFocus={() => onFocusField('cr')}
-                    onChange={(e) => onChange((prev) => ({ ...prev, level: Number(e.target.value) }))}
+                    onChange={(e) => {
+                      markEdited('level');
+                      onChange((prev) => ({
+                        ...prev,
+                        level: e.target.value === '' ? undefined : Number(e.target.value),
+                      }));
+                    }}
                   >
+                    <option value="">— Blank (AI chooses) —</option>
                     {CHALLENGE_RATINGS.map((cr) => (
                       <option key={cr} value={String(cr)}>
                         CR {crLabel(cr)} ({crGuidanceFor(cr).xp.toLocaleString()} XP)
@@ -559,7 +670,7 @@ export function CreatureCreator({
                     ))}
                   </select>
                 </label>
-                <label className="creator-num" onFocus={() => onFocusField('defenses')}>
+                <label className={`creator-num ${fieldClass('maxHp', true)}`} onFocus={() => onFocusField('defenses')}>
                   Max HP
                   <NumberInput
                     min={1}
@@ -567,11 +678,14 @@ export function CreatureCreator({
                     emptyFallback={1}
                     onFocus={() => onFocusField('defenses')}
                     onValueChange={(n) => {
-                      if (n !== undefined) onChange((prev) => ({ ...prev, maxHp: n }));
+                      if (n !== undefined) {
+                        markEdited('maxHp');
+                        onChange((prev) => ({ ...prev, maxHp: n }));
+                      }
                     }}
                   />
                 </label>
-                <label className="creator-num" onFocus={() => onFocusField('defenses')}>
+                <label className={`creator-num ${fieldClass('armorClass', true)}`} onFocus={() => onFocusField('defenses')}>
                   Armor Class
                   <NumberInput
                     min={0}
@@ -580,37 +694,52 @@ export function CreatureCreator({
                     emptyFallback={10}
                     onFocus={() => onFocusField('defenses')}
                     onValueChange={(n) => {
-                      if (n !== undefined) onChange((prev) => ({ ...prev, armorClass: n }));
+                      if (n !== undefined) {
+                        markEdited('armorClass');
+                        onChange((prev) => ({ ...prev, armorClass: n }));
+                      }
                     }}
                   />
                 </label>
                 <button
                   type="button"
                   className="btn tiny"
+                  disabled={draft.level === undefined}
                   onClick={() => {
+                    if (draft.level === undefined) return;
                     onFocusField('cr');
+                    markEdited('maxHp', 'armorClass', ...ABILITIES, 'actions');
+                    const targetCr = draft.level;
                     onChange((prev) => ({
                       ...prev,
-                      maxHp: crBench.hpMid,
-                      armorClass: crBench.ac,
+                      ...matchCreatureDraftToCr(targetCr, prev),
                     }));
                   }}
-                  title={`Set HP=${crBench.hpMid} and AC=${crBench.ac} from CR ${crBench.label} DMG benchmark`}
+                  title={
+                    draft.level === undefined
+                      ? 'Select a Challenge Rating first'
+                      : `Match HP (${crBench.hpMid}), AC (${crBench.ac}), ability scores, and attacks (+${crBench.attackBonus} to hit, ~${crBench.dprMin}–${crBench.dprMax} DPR) to CR ${crBench.label}`
+                  }
                 >
-                  ⚖ Match CR {crBench.label} ({crBench.hpMid} HP, AC {crBench.ac})
+                  {draft.level === undefined
+                    ? '⚖ Match CR benchmark'
+                    : `⚖ Match CR ${crBench.label} (HP, AC, stats & attacks)`}
                 </button>
               </div>
               <div className="creator-row">
-                <label className="creator-grow" onFocus={() => onFocusField('senses')}>
+                <label className={`creator-grow ${fieldClass('speed', true)}`} onFocus={() => onFocusField('senses')}>
                   Speed
                   <input
                     placeholder="30 ft., fly 60 ft."
                     value={draft.speed}
                     onFocus={() => onFocusField('senses')}
-                    onChange={(e) => onChange((prev) => ({ ...prev, speed: e.target.value }))}
+                    onChange={(e) => {
+                      markEdited('speed');
+                      onChange((prev) => ({ ...prev, speed: e.target.value }));
+                    }}
                   />
                 </label>
-                <label className="creator-num" onFocus={() => onFocusField('senses')}>
+                <label className={`creator-num ${fieldClass('darkvisionFt', draft.darkvisionFt === undefined)}`} onFocus={() => onFocusField('senses')}>
                   Darkvision (ft)
                   <NumberInput
                     min={0}
@@ -619,7 +748,10 @@ export function CreatureCreator({
                     placeholder="0"
                     value={draft.darkvisionFt ?? ''}
                     onFocus={() => onFocusField('senses')}
-                    onValueChange={(n) => onChange((prev) => ({ ...prev, darkvisionFt: n }))}
+                    onValueChange={(n) => {
+                      markEdited('darkvisionFt');
+                      onChange((prev) => ({ ...prev, darkvisionFt: n }));
+                    }}
                   />
                 </label>
               </div>
@@ -630,7 +762,7 @@ export function CreatureCreator({
               <h3>Ability Scores</h3>
               <div className="creator-abilities">
                 {ABILITIES.map((ab) => (
-                  <label key={ab} className="sb-ability sb-ability-edit">
+                  <label key={ab} className={`sb-ability sb-ability-edit ${fieldClass(ab, true)}`}>
                     <div className="sb-ab-name">{ab}</div>
                     <NumberInput
                       min={1}
@@ -640,6 +772,7 @@ export function CreatureCreator({
                       onFocus={() => onFocusField('abilities')}
                       onValueChange={(n) => {
                         if (n !== undefined) {
+                          markEdited(ab);
                           onChange((prev) => ({
                             ...prev,
                             stats: { ...prev.stats, [ab]: n },
@@ -657,37 +790,46 @@ export function CreatureCreator({
             <section className="creator-section" onFocus={() => onFocusField('damage')}>
               <h3>Damage Resistances, Immunities &amp; Vulnerabilities</h3>
               <div className="creator-grid">
-                <label>
+                <label className={fieldClass('resistances', !resInput.trim())}>
                   Resistances
                   <input
                     placeholder="fire, cold, nonmagical bludgeoning"
                     value={resInput}
                     onFocus={() => onFocusField('damage')}
-                    onChange={(e) => setResInput(e.target.value)}
+                    onChange={(e) => {
+                      markEdited('resistances');
+                      setResInput(e.target.value);
+                    }}
                     onBlur={() =>
                       onChange((prev) => ({ ...prev, resistances: parseDamageCsv(resInput) }))
                     }
                   />
                 </label>
-                <label>
+                <label className={fieldClass('immunities', !immInput.trim())}>
                   Immunities
                   <input
                     placeholder="poison, necrotic"
                     value={immInput}
                     onFocus={() => onFocusField('damage')}
-                    onChange={(e) => setImmInput(e.target.value)}
+                    onChange={(e) => {
+                      markEdited('immunities');
+                      setImmInput(e.target.value);
+                    }}
                     onBlur={() =>
                       onChange((prev) => ({ ...prev, immunities: parseDamageCsv(immInput) }))
                     }
                   />
                 </label>
-                <label>
+                <label className={fieldClass('weaknesses', !vulnInput.trim())}>
                   Vulnerabilities
                   <input
                     placeholder="radiant, fire"
                     value={vulnInput}
                     onFocus={() => onFocusField('damage')}
-                    onChange={(e) => setVulnInput(e.target.value)}
+                    onChange={(e) => {
+                      markEdited('weaknesses');
+                      setVulnInput(e.target.value);
+                    }}
                     onBlur={() =>
                       onChange((prev) => ({ ...prev, weaknesses: parseDamageCsv(vulnInput) }))
                     }
@@ -763,12 +905,15 @@ export function CreatureCreator({
           </div>
           {draft.kind === 'creature' && (
             <div className="creator-row">
-              <label>
+              <label className={fieldClass('modelType', !draft.modelType)}>
                 3D model family
                 <select
                   value={draft.modelType}
                   onFocus={() => onFocusField('appearance')}
-                  onChange={(e) => onChange((prev) => ({ ...prev, modelType: e.target.value }))}
+                  onChange={(e) => {
+                    markEdited('modelType');
+                    onChange((prev) => ({ ...prev, modelType: e.target.value }));
+                  }}
                 >
                   <option value="">Automatic</option>
                   <option value="none">2D only</option>
@@ -782,12 +927,15 @@ export function CreatureCreator({
                   )}
                 </select>
               </label>
-              <label>
+              <label className={fieldClass('modelColor', !draft.modelColor)}>
                 Color tint
                 <select
                   value={draft.modelColor}
                   onFocus={() => onFocusField('appearance')}
-                  onChange={(e) => onChange((prev) => ({ ...prev, modelColor: e.target.value }))}
+                  onChange={(e) => {
+                    markEdited('modelColor');
+                    onChange((prev) => ({ ...prev, modelColor: e.target.value }));
+                  }}
                 >
                   <option value="">Automatic from tags</option>
                   {Object.keys(MONSTER_COLORS)
@@ -799,13 +947,16 @@ export function CreatureCreator({
                     ))}
                 </select>
               </label>
-              <label className="creator-grow">
+              <label className={`creator-grow ${fieldClass('visualTags', !tagsInput.trim())}`}>
                 Appearance tags
                 <input
                   placeholder="fire, blue, undead, horned"
                   value={tagsInput}
                   onFocus={() => onFocusField('appearance')}
-                  onChange={(e) => setTagsInput(e.target.value)}
+                  onChange={(e) => {
+                    markEdited('visualTags');
+                    setTagsInput(e.target.value);
+                  }}
                   onBlur={() =>
                     onChange((prev) => ({
                       ...prev,
@@ -832,7 +983,10 @@ export function CreatureCreator({
         </section>
 
         {/* Actions, Attacks & Traits */}
-        <section className="creator-section" onFocus={() => onFocusField('actions')}>
+        <section
+          className={`creator-section ${aiFields.has('actions') ? 'creator-field-ai' : ''}`}
+          onFocus={() => onFocusField('actions')}
+        >
           <div className="creator-section-head">
             <h3>{draft.kind === 'object' ? 'Effects, Trap Triggers & Notes' : 'Actions, Attacks & Traits'}</h3>
             <div className="dice-row">
@@ -853,6 +1007,11 @@ export function CreatureCreator({
                 className="btn tiny"
                 onClick={() => {
                   onFocusField('actions');
+                  markEdited('actions');
+                  const suggested = suggestAttackForCr(draft.level ?? 1, {
+                    baseType: draft.baseType,
+                    stats: draft.stats,
+                  });
                   onChange((prev) => ({
                     ...prev,
                     actions: [
@@ -862,7 +1021,7 @@ export function CreatureCreator({
                         description:
                           draft.kind === 'object'
                             ? 'DC 13 DEX save, 2d6 piercing damage, half on success.'
-                            : `+${crBench.attackBonus} to hit, reach 5 ft., 1d8+2 slashing.`,
+                            : `+${suggested.attackBonus} to hit, reach 5 ft., ${suggested.damageExpr} ${suggested.damageType} damage.`,
                       },
                     ],
                   }));

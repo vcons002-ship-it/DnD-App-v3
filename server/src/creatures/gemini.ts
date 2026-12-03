@@ -18,6 +18,13 @@ import { generateJson, aiAvailable } from '../ai/gateway.js';
 import { parseActionRoll, parseRecharge } from '../../../shared/monsterAttacks.js';
 import { CLASS_OPTIONS } from '../../../shared/multiclass.js';
 import { sanitizeModifiers } from '../../../shared/modifiers.js';
+import {
+  applyConstraintsToCreatureType,
+  crGuidanceFor,
+  resolveCreatureLookupConstraints,
+  type CreatureLookupConstraints,
+} from '../../../shared/creatureGuide.js';
+import { crLabel, scaleCreature, validCR } from '../../../shared/creatureScaling.js';
 
 // Models get deprecated over time, so try a list of current ones and fall
 // through on "model not found" (404). A configured model override wins.
@@ -244,8 +251,10 @@ export async function callGemini(
 export async function lookupCreatureAI(
   name: string,
   appearance?: { modelType?: string; modelColor?: string; visualTags?: string[] },
+  constraints?: CreatureLookupConstraints,
 ): Promise<CreatureTemplate | null> {
   if (!aiAvailable() || !name.trim()) return null;
+  const effective = resolveCreatureLookupConstraints(name, constraints);
 
   const prompt =
     `Give a Dungeons & Dragons 5e stat block for "${name}". This may be a plain ` +
@@ -290,20 +299,24 @@ export async function lookupCreatureAI(
 
   // If the name extends a known SRD creature (e.g. "Stone Goblin"), pass the
   // canonical base block as a POWER FLOOR + starting point — NOT a template to
-  // copy. The variant should be MORE powerful and full of new, on-theme flavor;
-  // the only rule is "don't end up weaker than the base." Fully-custom names (no
-  // base match) skip this entirely and get full creative latitude.
+  // copy. When the DM explicitly pinned a Challenge Rating, scale to that CR
+  // instead of forcing the base creature's CR as a minimum.
   const base = findBaseCreature(name);
   const groundedPrompt = base
     ? prompt +
-      `\n\nThis is a themed VARIANT of the SRD "${base.name}" (CR ${base.level}). Treat ` +
-      `the base block below ONLY as a power FLOOR and a starting point — its CR, HP, AC, ` +
-      `ability scores, and damage are the MINIMUM. BE CREATIVE: invent new thematic ` +
-      `abilities, attacks, resistances/immunities, and reflavor freely to fit the name ` +
-      `(e.g. a "Stone Goblin" gains earth/stone powers and tougher AC; a "Blood Goblin" ` +
-      `gains life-drain). Make it noticeably stronger and distinct — just never weaker ` +
-      `than the base, and keep it recognizably related unless the name implies a different ` +
-      `creature type. Base block (the floor):\n` +
+      (effective.level !== undefined
+        ? `\n\nThis is a themed VARIANT of the SRD "${base.name}" (normally CR ${crLabel(base.level ?? 0)}), ` +
+          `but the DM explicitly chose Challenge Rating ${crLabel(effective.level)}. Use the base block ` +
+          `below for thematic inspiration, and scale CR, HP, AC, ability scores, attack bonuses, save DCs, ` +
+          `and damage to match CR ${crLabel(effective.level)}. Base block:\n`
+        : `\n\nThis is a themed VARIANT of the SRD "${base.name}" (CR ${base.level}). Treat ` +
+          `the base block below ONLY as a power FLOOR and a starting point — its CR, HP, AC, ` +
+          `ability scores, and damage are the MINIMUM. BE CREATIVE: invent new thematic ` +
+          `abilities, attacks, resistances/immunities, and reflavor freely to fit the name ` +
+          `(e.g. a "Stone Goblin" gains earth/stone powers and tougher AC; a "Blood Goblin" ` +
+          `gains life-drain). Make it noticeably stronger and distinct — just never weaker ` +
+          `than the base, and keep it recognizably related unless the name implies a different ` +
+          `creature type. Base block (the floor):\n`) +
       JSON.stringify({
         name: base.name,
         creatureType: base.creatureType,
@@ -317,12 +330,68 @@ export async function lookupCreatureAI(
       })
     : prompt;
 
-  const text = await generateJson(groundedPrompt + (appearance ? '\nExisting DM appearance choices (preserve and use as context): ' + JSON.stringify(appearance) : ''));
+  const constraintLines: string[] = [];
+  if (effective.level !== undefined) {
+    const b = crGuidanceFor(effective.level);
+    constraintLines.push(
+      `- Challenge Rating ("level"): MUST be ${effective.level} (CR ${crLabel(effective.level)}). ` +
+        `Build the entire stat block to genuinely match CR ${crLabel(effective.level)}: ` +
+        `maxHp around ${b.hpMin}–${b.hpMax} (target ~${b.hpMid}), armorClass around ${b.ac}, ` +
+        `weapon attackBonus around +${b.attackBonus}, save DCs around DC ${b.saveDc}, ` +
+        `and damage per round around ${b.dprMin}–${b.dprMax} DPR (use stronger dice and/or Multiattack as appropriate for CR ${crLabel(effective.level)}).`,
+    );
+  }
+  if (effective.size) {
+    constraintLines.push(`- Size: MUST be ${effective.size} ("creatureType" MUST begin with "${effective.size}").`);
+  }
+  if (effective.creatureType) {
+    constraintLines.push(`- Creature type: MUST be ${effective.creatureType}.`);
+  }
+  if (effective.subtype) {
+    constraintLines.push(`- Race / subtype: MUST be "${effective.subtype}" (include "(${effective.subtype})" in "creatureType").`);
+  }
+  const constraintBlock = constraintLines.length
+    ? `\n\nDM-specified creature choices (authoritative — honor all of these unless the creature title/description explicitly specifies something different):\n${constraintLines.join('\n')}`
+    : '';
+
+  const text = await generateJson(
+    groundedPrompt +
+      constraintBlock +
+      (appearance ? '\nExisting DM appearance choices (preserve and use as context): ' + JSON.stringify(appearance) : ''),
+  );
   if (!text) return null;
   try {
     const parsed = JSON.parse(text) as Record<string, unknown>;
-    const creatureType = String(parsed.creatureType ?? 'unknown');
-    const stats = parseStats(parsed.stats);
+    const creatureType = applyConstraintsToCreatureType(String(parsed.creatureType ?? 'unknown'), effective);
+    const parsedLevel = Number.isFinite(Number(parsed.level)) ? Number(parsed.level) : 0;
+    let level = parsedLevel;
+    let maxHp = Number(parsed.maxHp) > 0 ? Math.round(Number(parsed.maxHp)) : 10;
+    let armorClass = Number(parsed.armorClass) > 0 ? Math.round(Number(parsed.armorClass)) : 0;
+    let stats = parseStats(parsed.stats);
+    let actions = parseActions(parsed.actions);
+    let abilities = parseAbilities(parsed.abilities);
+    let sheetAbilities = parseSheetAbilities(parsed.sheetAbilities);
+    let weapons = parseWeapons(parsed.weapons);
+
+    // If the DM pinned a CR and the model drifted to a different valid CR, scale
+    // HP, AC, attack bonuses, save DCs, and damage to match the requested CR.
+    if (effective.level !== undefined) {
+      if (validCR(parsedLevel) && parsedLevel !== effective.level) {
+        const scaled = scaleCreature(
+          { level: parsedLevel, maxHp, armorClass, stats, weapons, actions, abilities, sheetAbilities },
+          effective.level,
+        );
+        maxHp = scaled.maxHp;
+        armorClass = scaled.armorClass;
+        stats = scaled.stats;
+        weapons = scaled.weapons;
+        actions = scaled.actions;
+        abilities = scaled.abilities;
+        sheetAbilities = scaled.sheetAbilities;
+      }
+      level = effective.level;
+    }
+
     return {
       // The model picks a short, flavorful name; fall back to the raw input so
       // the create flow always has a sensible label even if the field is missing.
@@ -331,17 +400,17 @@ export async function lookupCreatureAI(
       modelType: normalizeModelType(parsed.modelType),
       modelColor: normalizeModelColor(parsed.modelColor),
       visualTags: normalizeVisualTags(parsed.visualTags),
-      level: Number.isFinite(Number(parsed.level)) ? Number(parsed.level) : 0,
-      maxHp: Number(parsed.maxHp) > 0 ? Math.round(Number(parsed.maxHp)) : 10,
-      armorClass: Number(parsed.armorClass) > 0 ? Math.round(Number(parsed.armorClass)) : 0,
+      level,
+      maxHp,
+      armorClass,
       speed: typeof parsed.speed === 'string' ? parsed.speed : '',
       stats,
       resistances: Array.isArray(parsed.resistances) ? parsed.resistances.map(String) : [],
       weaknesses: Array.isArray(parsed.weaknesses) ? parsed.weaknesses.map(String) : [],
-      actions: parseActions(parsed.actions),
-      abilities: parseAbilities(parsed.abilities),
-      sheetAbilities: parseSheetAbilities(parsed.sheetAbilities),
-      weapons: parseWeapons(parsed.weapons),
+      actions,
+      abilities,
+      sheetAbilities,
+      weapons,
       icon: iconForCreature(name, creatureType),
       source: 'gemini',
     };
