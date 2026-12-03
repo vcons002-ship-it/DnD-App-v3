@@ -5,6 +5,9 @@ import type { StateSnapshot } from '../../../shared/types';
 import { useStore } from '../state/socket';
 import { useCombatState, useCreature, useToken } from '../store/useGameStore';
 import { SettingsModal } from './SettingsModal';
+import { MusicModal } from './MusicModal';
+import { MusicAudioHost } from './MusicAudioHost';
+import { isMusicMuted, setMusicMuted, subscribeMusicPrefs } from '../lib/musicPlayer';
 import { APP_BUILD_INFO, ToolbarPerfStats } from './ToolbarPerfStats';
 import { GuideModal } from './GuideModal';
 import { RulebookViewer } from './RulebookViewer';
@@ -25,7 +28,10 @@ export function TopToolbar({ snapshot, compactDm = false }: { snapshot: StateSna
   const renameSession = useStore((s) => s.renameSession);
   const navigate = useNavigate();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [musicOpen, setMusicOpen] = useState(false);
+  const [musicMuted, setMusicMutedState] = useState(isMusicMuted());
   const [guideOpen, setGuideOpen] = useState(false);
+  useEffect(() => subscribeMusicPrefs(() => setMusicMutedState(isMusicMuted())), []);
   const [hasRulebook, setHasRulebook] = useState(false);
   const openRulebook = useStore((s) => s.openRulebook);
   const endTurn = useStore((s) => s.endTurn);
@@ -191,10 +197,38 @@ export function TopToolbar({ snapshot, compactDm = false }: { snapshot: StateSna
       ) : actions}
 
       <ToolbarPerfStats />
+      {snapshot.music && snapshot.music.source !== 'none' && snapshot.music.playing && (
+        <button
+          type="button"
+          className={`btn tiny music-now-chip ${musicMuted ? 'muted-chip' : ''}`}
+          onClick={() => setMusicMuted(!musicMuted)}
+          title={
+            musicMuted
+              ? `Music muted (${snapshot.music.title || 'Ambiance'}) — click to unmute`
+              : `Playing: ${snapshot.music.title || 'Ambiance'} — click to mute locally`
+          }
+        >
+          {musicMuted ? '🔇' : '🎵'} <span className="music-now-chip-title">{snapshot.music.title || 'Music'}</span>
+        </button>
+      )}
+      {isDm && (
+        <button
+          className={`btn tiny dm-music-trigger ${snapshot.music?.playing ? 'playing' : ''}`}
+          type="button"
+          aria-label="Ambiance Music"
+          title="Ambiance Music Studio (AI Lyria 3, Library, YouTube)"
+          onClick={() => setMusicOpen(true)}
+        >
+          <span aria-hidden="true">🎵</span>
+          <span className="dm-settings-label"> Music</span>
+        </button>
+      )}
       {isDm && <button className="btn tiny dm-settings-trigger" type="button" aria-label="Settings" title="Settings" onClick={() => setSettingsOpen(true)}><span aria-hidden="true">&#9881;</span><span className="dm-settings-label"> Settings</span></button>}
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+      {musicOpen && isDm && <MusicModal snapshot={snapshot} onClose={() => setMusicOpen(false)} />}
       {guideOpen && <GuideModal onClose={() => setGuideOpen(false)} />}
       {isDm && <RulebookViewer />}
+      <MusicAudioHost music={snapshot.music} />
     </header>
   );
 }

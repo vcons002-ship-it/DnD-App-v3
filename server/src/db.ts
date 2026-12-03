@@ -160,6 +160,35 @@ db.exec(`
     created_at        INTEGER NOT NULL
   );
 
+  -- Cross-session ambiance music library (Lyria 3 AI tracks + uploaded audio).
+  CREATE TABLE IF NOT EXISTS music_tracks (
+    id           TEXT PRIMARY KEY,
+    title        TEXT NOT NULL,
+    source       TEXT NOT NULL DEFAULT 'upload',
+    filename     TEXT NOT NULL,
+    mood         TEXT NOT NULL DEFAULT 'custom',
+    tags         TEXT NOT NULL DEFAULT '[]',
+    prompt       TEXT NOT NULL DEFAULT '',
+    model        TEXT NOT NULL DEFAULT '',
+    duration_sec INTEGER NOT NULL DEFAULT 0,
+    created_at   INTEGER NOT NULL
+  );
+
+  -- Per-session synced ambiance music playback state.
+  CREATE TABLE IF NOT EXISTS session_music (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    state_json TEXT NOT NULL DEFAULT '{}'
+  );
+
+  -- Per-map default exploration and combat music bindings.
+  CREATE TABLE IF NOT EXISTS map_music (
+    map_id                  TEXT PRIMARY KEY REFERENCES maps(id) ON DELETE CASCADE,
+    exploration_track_id    TEXT,
+    exploration_youtube_url TEXT,
+    combat_track_id         TEXT,
+    combat_youtube_url      TEXT
+  );
+
   -- Persistent measuring shapes (cone/circle/line) per map.
   CREATE TABLE IF NOT EXISTS measurements (
     id         TEXT PRIMARY KEY,

@@ -9,6 +9,7 @@ import {activeMarks} from './marks.js';
 import {rememberTerrain,rememberFigures,mergePersonalFigures,explorationGeneration,type RevealedFigure} from './exploration.js';
 import {createPlayerVision,visionContains,fogVisionContains,fogVisionContainsToken,fogVisionIntersectsToken,classifyTokenVision,tokenRadiusPx,usesMapVision,usesTokenVision,type PlayerVision} from '../../shared/playerVision.js';
 import { listRipostes } from './reactions.js';
+import { getMapMusicBindings, getSessionMusic } from './music.js';
 import { encounterTags, creatureBaseName } from './encounterTags.js';
 import { resolveMonsterModelType } from '../../shared/monsterAppearance.js';
 import {
@@ -855,6 +856,8 @@ export function createSnapshotBuilder(
       measurements: [...data.measurements,...loaded.spikeMeasurements],
       annotations: data.annotations,
       mapImages: data.mapImages,
+      music: getSessionMusic(sessionId),
+      ...(role === 'dm' ? { mapMusicBindings: getMapMusicBindings(sessionId) } : {}),
     };
     if(role==='dm'&&includePartyView){
       const party=forViewer('player',map?.id,undefined,undefined,false,true);

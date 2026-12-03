@@ -1186,6 +1186,10 @@ export type StateSnapshot = {
   /** Extra image tiles composing the shown map (under the tokens/grid), in
    *  addition to the map's base image. DM places them; everyone sees them. */
   mapImages: MapImage[];
+  /** Synced session ambiance music playback (visible to everyone). */
+  music?: import('./music.js').MusicPlayback;
+  /** Per-map exploration & combat music bindings (DM-only; players get empty/omitted). */
+  mapMusicBindings?: import('./music.js').MapMusicBinding[];
 };
 
 /** An image tile placed on a map (alongside the base image), forming a larger
@@ -2287,6 +2291,10 @@ export interface ClientToServerEvents {
   'session:setCommandCustomWords': (payload: { enabled: boolean }) => void;
   'spell:commandResolve': (payload: {kind:TokenKind;refId:string;conditionId:string}) => void;
   'combat:save': (payload: CombatSavePayload) => void;
+  /** DM-only: control session ambiance music playback (library track or YouTube). */
+  'music:set': (payload: import('./music.js').MusicSetPayload) => void;
+  /** DM-only: bind exploration/combat music to a specific map. */
+  'music:setMapBinding': (payload: import('./music.js').MapMusicBinding) => void;
 }
 
 export type JoinAck =
