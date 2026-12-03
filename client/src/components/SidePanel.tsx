@@ -4,6 +4,10 @@ type Props = {
   side: 'left' | 'right';
   /** localStorage key prefix so width/collapsed persist per panel. */
   storageKey: string;
+  /** Initial panel width when no saved width exists yet. */
+  defaultWidth?: number;
+  /** Optional vertical label rendered along the strip when collapsed. */
+  collapsedLabel?: string;
   /** Incrementing it forces the panel open — used so double-tapping a token on
    *  a phone reveals the (otherwise collapsed) overlay drawer. */
   openSignal?: number;
@@ -15,10 +19,11 @@ const MAX = 560;
 const DEFAULT = 300;
 
 /** A collapsible, drag-to-resize side panel (width persisted locally). */
-export function SidePanel({ side, storageKey, openSignal, children }: Props) {
+export function SidePanel({ side, storageKey, defaultWidth = DEFAULT, collapsedLabel, openSignal, children }: Props) {
   const [width, setWidth] = useState<number>(() => {
     const v = Number(localStorage.getItem(`${storageKey}:w`));
-    return v >= MIN && v <= MAX ? v : DEFAULT;
+    if (v >= MIN && v <= MAX) return v;
+    return Math.max(MIN, Math.min(MAX, defaultWidth));
   });
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     const stored = localStorage.getItem(`${storageKey}:c`);
@@ -69,10 +74,20 @@ export function SidePanel({ side, storageKey, openSignal, children }: Props) {
         <button
           className="collapse-btn"
           onClick={() => setCollapsed(false)}
-          title="Expand panel"
+          title={collapsedLabel ? `Expand ${collapsedLabel}` : 'Expand panel'}
         >
           {side === 'left' ? '›' : '‹'}
         </button>
+        {collapsedLabel && (
+          <button
+            type="button"
+            className="side-collapsed-label"
+            onClick={() => setCollapsed(false)}
+            title={`Expand ${collapsedLabel}`}
+          >
+            {collapsedLabel}
+          </button>
+        )}
       </div>
     );
   }

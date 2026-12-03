@@ -40,6 +40,7 @@ import {
 import { broadcastSnapshots, type IOServer } from './connections.js';
 import { publicUrl } from './tunnel.js';
 import { searchSrd, getSrd } from './creatures/srd.js';
+import { getCreatureBuilderContext } from './creatures/context.js';
 import {
   lookupCreatureAI,
   generateItemAI,
@@ -684,6 +685,26 @@ export function createApiRouter(io: IOServer): Router {
     const libNames = new Set(lib.map((c) => c.name.toLowerCase()));
     const srd = searchSrd(q).filter((c) => !libNames.has(c.name.toLowerCase()));
     res.json({ results: [...lib, ...srd], aiAvailable: aiAvailable() });
+  });
+
+  // Live reference context (D&D rulebook + SRD digest + similar creatures) for the Token Creator sidebar.
+  router.get('/creatures/context', (req, res) => {
+    if (!requireDm(req, res)) return;
+    const str = (key: string) => (typeof req.query[key] === 'string' ? req.query[key] as string : undefined);
+    const crRaw = str('cr');
+    const crNum = crRaw !== undefined && crRaw.trim() !== '' ? Number(crRaw) : undefined;
+    const tagsRaw = str('tags');
+    const tags = tagsRaw ? tagsRaw.split(',').map((t) => t.trim()).filter(Boolean) : undefined;
+    res.json(
+      getCreatureBuilderContext({
+        name: str('name'),
+        creatureType: str('creatureType'),
+        cr: crNum !== undefined && Number.isFinite(crNum) ? crNum : undefined,
+        tags,
+        field: str('field'),
+        q: str('q'),
+      }),
+    );
   });
 
   // Full creature lookup: library first (a DM's saved/edited copy is

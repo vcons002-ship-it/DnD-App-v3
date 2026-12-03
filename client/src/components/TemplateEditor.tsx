@@ -1,8 +1,9 @@
 import { MonsterAppearanceControl } from './MonsterAppearanceControl';
-import type { Monster } from '../../../shared/types';
+import type { Disposition, Monster } from '../../../shared/types';
 import { useStore } from '../state/socket';
 import { StatBlock } from './StatBlock';
 import { IconTools } from './IconTools';
+import { NumberInput } from './NumberInput';
 
 /**
  * Pre-placement editor for a creature template (DM spawn list): adjust the full
@@ -13,6 +14,8 @@ export function TemplateEditor({ monster }: { monster: Monster }) {
   const aiFillCreature = useStore((s) => s.aiFillCreature);
   const updateMonster = useStore((s) => s.updateMonster);
   const aiBusy = useStore((s) => s.aiBusy);
+  const hasDc =
+    monster.objectKind === 'trap' || monster.objectKind === 'door' || monster.objectKind === 'chest';
 
   return (
     <div className="template-editor">
@@ -22,6 +25,37 @@ export function TemplateEditor({ monster }: { monster: Monster }) {
       />
       <section aria-label="Token info">
         <h4>Token info</h4>
+        <div className="template-meta-row">
+          <label>
+            Disposition{' '}
+            <select
+              aria-label="Template disposition"
+              value={monster.disposition}
+              onChange={(e) =>
+                updateMonster({ monsterId: monster.id, disposition: e.target.value as Disposition })
+              }
+            >
+              <option value="enemy">Enemy</option>
+              <option value="neutral">Neutral</option>
+              <option value="friendly">Friendly</option>
+            </select>
+          </label>
+          {hasDc && (
+            <label>
+              {monster.objectKind === 'trap' ? 'Disarm DC ' : 'Lock DC '}
+              <NumberInput
+                aria-label="Object DC"
+                min={1}
+                max={30}
+                value={monster.objectDc ?? 12}
+                emptyFallback={12}
+                onValueChange={(n) => {
+                  if (n !== undefined) updateMonster({ monsterId: monster.id, objectDc: Math.max(1, n) });
+                }}
+              />
+            </label>
+          )}
+        </div>
         <MonsterAppearanceControl monster={monster} />
         <StatBlock
           creature={monster}
