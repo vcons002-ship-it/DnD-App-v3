@@ -2724,11 +2724,11 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
       afterChange();
     });
 
-    on('monster:update', ({ monsterId, ...patch }) => {
+    on('monster:update', ({ monsterId, skipCrScale, ...patch }) => {
       const sid = sessionId();
       // Editing creature stats is a DM action, scoped to the DM's own session.
       if (!sid || !isDm() || !monsterInSession(monsterId, sid)) return;
-      updateMonster(monsterId, patch);
+      updateMonster(monsterId, patch, skipCrScale ? { scaleCR: false } : undefined);
       afterChange();
     });
 

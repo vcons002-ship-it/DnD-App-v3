@@ -3451,11 +3451,15 @@ export function updateMonster(
   if (!m) return null;
 
   let baseline = m.crBaseline;
+  let clearBaseline = false;
   if (options.scaleCR !== false && !m.objectKind && patch.level !== undefined && patch.level !== m.level) {
     if (!validCR(patch.level) || !validCR(baseline?.level ?? m.level)) return null;
     baseline ??= creatureBaseline(m);
     const scaled = scaleCreature(baseline, patch.level);
     patch = {...patch, ...scaled, curHp: scaledCurrentHp(m.curHp, m.maxHp, scaled.maxHp)};
+  } else if (options.scaleCR === false && patch.level !== undefined && patch.level !== m.level) {
+    baseline = undefined;
+    clearBaseline = true;
   }
 
   // Merged ability system: a legacy `actions` patch (AI fill / pasted stat
@@ -3494,6 +3498,7 @@ export function updateMonster(
   if (patch.name !== undefined) put('name', patch.name);
   if (patch.level !== undefined) put('level', patch.level);
   if (baseline) put('cr_baseline', JSON.stringify(baseline));
+  else if (clearBaseline) put('cr_baseline', null);
   if (patch.modelColor !== undefined) put('model_color', normalizeModelColor(patch.modelColor));
   if (patch.modelType !== undefined) put('model_type', normalizeModelType(patch.modelType));
   if (patch.visualTags !== undefined) put('visual_tags', JSON.stringify(normalizeVisualTags(patch.visualTags)));
