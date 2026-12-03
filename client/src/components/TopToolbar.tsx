@@ -7,6 +7,7 @@ import { useCombatState, useCreature, useToken } from '../store/useGameStore';
 import { SettingsModal } from './SettingsModal';
 import { MusicModal } from './MusicModal';
 import { MusicAudioHost } from './MusicAudioHost';
+import { activeAmbientLayers } from '../../../shared/music';
 import { isMusicMuted, setMusicMuted, subscribeMusicPrefs } from '../lib/musicPlayer';
 import { APP_BUILD_INFO, ToolbarPerfStats } from './ToolbarPerfStats';
 import { GuideModal } from './GuideModal';
@@ -197,32 +198,45 @@ export function TopToolbar({ snapshot, compactDm = false }: { snapshot: StateSna
       ) : actions}
 
       <ToolbarPerfStats />
-      {snapshot.music && snapshot.music.source !== 'none' && snapshot.music.playing && (
-        <button
-          type="button"
-          className={`btn tiny music-now-chip ${musicMuted ? 'muted-chip' : ''}`}
-          onClick={() => setMusicMuted(!musicMuted)}
-          title={
-            musicMuted
-              ? `Music muted (${snapshot.music.title || 'Ambiance'}) — click to unmute`
-              : `Playing: ${snapshot.music.title || 'Ambiance'} — click to mute locally`
-          }
-        >
-          {musicMuted ? '🔇' : '🎵'} <span className="music-now-chip-title">{snapshot.music.title || 'Music'}</span>
-        </button>
-      )}
-      {isDm && (
-        <button
-          className={`btn tiny dm-music-trigger ${snapshot.music?.playing ? 'playing' : ''}`}
-          type="button"
-          aria-label="Ambiance Music"
-          title="Ambiance Music Studio (AI Lyria 3, Library, YouTube)"
-          onClick={() => setMusicOpen(true)}
-        >
-          <span aria-hidden="true">🎵</span>
-          <span className="dm-settings-label"> Music</span>
-        </button>
-      )}
+      {(() => {
+        const musicPlaying = !!(snapshot.music && snapshot.music.source !== 'none' && snapshot.music.playing);
+        const ambientCount = activeAmbientLayers(snapshot.music?.ambience).length;
+        const anyAudio = musicPlaying || ambientCount > 0;
+        const chipLabel = musicPlaying
+          ? snapshot.music!.title || 'Music'
+          : `Ambience (${ambientCount})`;
+        return (
+          <>
+            {anyAudio && (
+              <button
+                type="button"
+                className={`btn tiny music-now-chip ${musicMuted ? 'muted-chip' : ''}`}
+                onClick={() => setMusicMuted(!musicMuted)}
+                title={
+                  musicMuted
+                    ? `Audio muted (${chipLabel}) — click to unmute`
+                    : `Playing: ${chipLabel} — click to mute locally`
+                }
+              >
+                {musicMuted ? '🔇' : musicPlaying ? '🎵' : '🌧'}{' '}
+                <span className="music-now-chip-title">{chipLabel}</span>
+              </button>
+            )}
+            {isDm && (
+              <button
+                className={`btn tiny dm-music-trigger ${anyAudio ? 'playing' : ''}`}
+                type="button"
+                aria-label="Ambiance Music"
+                title="Ambiance Music Studio (Ambience Soundboard, AI Lyria 3, Library, YouTube)"
+                onClick={() => setMusicOpen(true)}
+              >
+                <span aria-hidden="true">🎵</span>
+                <span className="dm-settings-label"> Music</span>
+              </button>
+            )}
+          </>
+        );
+      })()}
       {isDm && <button className="btn tiny dm-settings-trigger" type="button" aria-label="Settings" title="Settings" onClick={() => setSettingsOpen(true)}><span aria-hidden="true">&#9881;</span><span className="dm-settings-label"> Settings</span></button>}
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
       {musicOpen && isDm && <MusicModal snapshot={snapshot} onClose={() => setMusicOpen(false)} />}

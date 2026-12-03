@@ -8,6 +8,7 @@ import {
   LYRIA_MODELS,
   buildLyriaPrompt,
   parseYouTubeUrl,
+  sanitizeAmbientMix,
   type LyriaModel,
   type MapMusicBinding,
   type MusicMapContext,
@@ -252,6 +253,7 @@ export async function generateMusicTrackAI(
 
 function normalizePlayback(raw: Partial<MusicPlayback> | null | undefined): MusicPlayback {
   const base: MusicPlayback = { ...DEFAULT_MUSIC_PLAYBACK, ...(raw ?? {}) };
+  base.ambience = sanitizeAmbientMix(base.ambience);
   if (base.source === 'track' && base.trackId) {
     const track = getMusicTrack(base.trackId);
     if (track) {
@@ -302,6 +304,9 @@ export function updateSessionMusic(sessionId: string, patch: MusicSetPayload): M
   if (patch.combatYoutubeUrl !== undefined) {
     const yt = parseYouTubeUrl(patch.combatYoutubeUrl);
     next.combatYoutubeUrl = yt ? yt.normalizedUrl : null;
+  }
+  if (patch.ambience !== undefined) {
+    next.ambience = sanitizeAmbientMix(patch.ambience);
   }
 
   let sourceChanged = false;

@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { buildLyriaPrompt, parseYouTubeUrl } from '../../shared/music.js';
+import {
+  buildLyriaPrompt,
+  isSoundscapeOnlyDescription,
+  parseYouTubeUrl,
+  sanitizeAmbientMix,
+} from '../../shared/music.js';
 import { config } from './config.js';
 import { createMap, createSession } from './sessions.js';
 import {
@@ -84,6 +89,49 @@ describe('music helpers & Lyria 3 prompt builder', () => {
     expect(auto.prompt).toContain('thunderstorm with rain and lightning');
     expect(auto.prompt).toContain('creeping low mist');
     expect(auto.prompt).toContain('30-second');
+  });
+
+  it('detects "no music" descriptions and strips musical cues from Lyria prompts', () => {
+    expect(isSoundscapeOnlyDescription('Heavy rain and distant thunder, no music')).toBe(true);
+    expect(isSoundscapeOnlyDescription('Crackling campfire soundscape only')).toBe(true);
+    expect(isSoundscapeOnlyDescription('Sweeping heroic orchestral brass')).toBe(false);
+
+    const res = buildLyriaPrompt({
+      customDescription: 'Dripping cavern water and echoing wind, no music',
+      mood: 'tavern',
+      model: 'lyria-3-pro-preview',
+      mapContext: { mapName: 'Sunny Meadow' },
+    });
+    expect(res.usedCustomDescription).toBe(true);
+    expect(res.soundscapeOnly).toBe(true);
+    expect(res.prompt).toContain('STRICTLY NO MUSIC');
+    expect(res.prompt).toContain('Dripping cavern water and echoing wind');
+    expect(res.prompt).not.toContain('lute');
+    expect(res.prompt).not.toContain('opening motif');
+    expect(res.prompt).not.toContain('Sunny Meadow');
+  });
+
+  it('sanitizes and persists layered ambient soundboard mixes independently of music', () => {
+    expect(sanitizeAmbientMix({ rain: 1.4, fire: 0.5, cave: 0, bogus: 0.8 })).toEqual({
+      rain: 1,
+      fire: 0.5,
+    });
+
+    const session = createSession('Ambience Soundboard Test');
+    const saved = updateSessionMusic(session.id, {
+      ambience: { rain: 0.8, thunder: 0.6, fire: 0 },
+    });
+    expect(saved.source).toBe('none');
+    expect(saved.ambience).toEqual({ rain: 0.8, thunder: 0.6 });
+    expect(getSessionMusic(session.id).ambience).toEqual({ rain: 0.8, thunder: 0.6 });
+
+    // Stopping music keeps the ambient beds running
+    const afterStop = updateSessionMusic(session.id, { source: 'none' });
+    expect(afterStop.ambience).toEqual({ rain: 0.8, thunder: 0.6 });
+
+    // Clearing ambience zeroes it cleanly
+    const cleared = updateSessionMusic(session.id, { ambience: {} });
+    expect(cleared.ambience).toEqual({});
   });
 });
 
