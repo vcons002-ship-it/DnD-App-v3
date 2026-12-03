@@ -2010,6 +2010,8 @@ export type MonsterUpdatePayload = {
   objectKind?: ObjectKind;
   name?: string;
   level?: number;
+  /** When true, apply the submitted HP/AC/stats/attacks as-is instead of auto-scaling from crBaseline on CR change. */
+  skipCrScale?: boolean;
   maxHp?: number;
   curHp?: number;
   tempHp?: number;

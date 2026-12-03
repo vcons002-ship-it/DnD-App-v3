@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CHALLENGE_RATINGS, crLabel, creatureBaseline, scaleCreature, scaledCurrentHp, validCR, type CreatureBaseline } from '../../../shared/creatureScaling';
+import { crGuidanceFor, matchCreatureDraftToCr, parseCreatureTypeParts } from '../../../shared/creatureGuide';
 import type { Condition, CreatureAbility, SheetAbility, Weapon } from '../../../shared/types';
 import { signed } from '../../../shared/skills';
 import { type ModSource, effectiveAc, effectiveStats } from '../../../shared/modifiers';
@@ -138,6 +139,7 @@ export function StatBlock({
   deferActionsTraits = false,
 }: Props) {
   const [editing, setEditing] = useState(false);
+  const [matchedCr, setMatchedCr] = useState(false);
   const [d, setD] = useState<Draft>(() => toDraft(creature, identity));
 
   function toDraft(c: StatSheet, ids: IdentityField[]): Draft {
@@ -171,6 +173,7 @@ export function StatBlock({
     const draft = toDraft(creature, identity);
     baseRef.current = draft;
     setD(draft);
+    setMatchedCr(false);
     setEditing(true);
   };
 
@@ -197,10 +200,14 @@ export function StatBlock({
   const save = () => {
     const next = toPatch(d);
     const base = baseRef.current ? toPatch(baseRef.current) : {};
-    const patch = Object.fromEntries(
+    const patch: Record<string, unknown> = Object.fromEntries(
       Object.entries(next).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(base[k])),
     );
+    if (matchedCr && patch.level !== undefined) {
+      patch.skipCrScale = true;
+    }
     if (Object.keys(patch).length > 0) onSave?.(patch);
+    setMatchedCr(false);
     setEditing(false);
   };
 
@@ -223,20 +230,62 @@ export function StatBlock({
   }
 
   const set = (patch: Partial<Draft>) => setD((cur) => ({ ...cur, ...patch }));
+  const crBench = monster && validCR(d.level) ? crGuidanceFor(d.level) : null;
 
   return (
     <div className="statblock editing">
-      {monster && <label className="mini">CR<select aria-label="CR" value={d.level} onChange={(e) => {
+      {monster && (
+        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+          <label className="mini">CR<select aria-label="CR" value={d.level} onChange={(e) => {
             const level = Number(e.target.value);
+            setMatchedCr(false);
             const base = creature.crBaseline ?? creatureBaseline({...creature, sheetAbilities: creature.sheetAbilities ?? []});
-            if (!validCR(base.level)) return;
+            if (!validCR(base.level)) {
+              set({ level });
+              return;
+            }
             const scaled = scaleCreature(base, level);
             set({...scaled, curHp: scaledCurrentHp(creature.curHp, creature.maxHp, scaled.maxHp)});
           }}>
             {!validCR(d.level) && <option value={d.level}>{d.level} (custom)</option>}
             {CHALLENGE_RATINGS.map(cr => <option key={cr} value={cr}>{crLabel(cr)}</option>)}
-          </select></label>}
-      <fieldset disabled={monster && d.level !== creature.level} style={{border:0,padding:0,margin:0,minWidth:0}}>
+          </select></label>
+          {crBench && (
+            <button
+              type="button"
+              className="btn tiny"
+              title={`Match HP (${crBench.hpMid}), AC (${crBench.ac}), ability scores, and attacks (+${crBench.attackBonus} to hit, ~${crBench.dprMin}–${crBench.dprMax} DPR) to CR ${crBench.label}`}
+              onClick={() => {
+                const parsedType = parseCreatureTypeParts(d.identity.creatureType ?? '');
+                const matched = matchCreatureDraftToCr(d.level, {
+                  level: d.level,
+                  maxHp: d.maxHp,
+                  armorClass: d.armorClass,
+                  baseType: parsedType.type,
+                  stats: d.stats,
+                  weapons: d.weapons,
+                  actions: d.actions,
+                  abilities: d.abilities,
+                  sheetAbilities: creature.sheetAbilities ?? [],
+                });
+                setMatchedCr(true);
+                set({
+                  maxHp: matched.maxHp,
+                  curHp: scaledCurrentHp(d.curHp, d.maxHp, matched.maxHp),
+                  armorClass: matched.armorClass,
+                  stats: matched.stats,
+                  weapons: matched.weapons,
+                  actions: matched.actions,
+                  abilities: matched.abilities,
+                });
+              }}
+            >
+              ⚖ Match CR {crBench.label}
+            </button>
+          )}
+        </div>
+      )}
+      <fieldset disabled={monster && d.level !== creature.level && !matchedCr} style={{border:0,padding:0,margin:0,minWidth:0}}>
       <label className="sb-field">
         Name
         <input value={d.name} onChange={(e) => set({ name: e.target.value })} />
