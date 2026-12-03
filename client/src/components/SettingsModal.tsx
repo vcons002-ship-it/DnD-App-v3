@@ -39,7 +39,7 @@ type PublicSettings = {
 
 type RulebookInfo = { name: string; uploadedAt: number; pages: number; chunks: number };
 
-const SUGGESTED_MODELS = ['gemini-3.1-pro-preview', 'gemini-3.8-flash'];
+const SUGGESTED_MODELS = ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-3.1-pro-preview', 'gemini-3.8-flash'];
 
 /** DM settings popup: edit the Gemini API key + model (and future options). */
 export function SettingsModal({ onClose }: { onClose: () => void }) {

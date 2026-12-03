@@ -1,4 +1,9 @@
-import {DEFAULT_GEMINI_MODEL,preferredGeminiTextModel} from '../../../shared/geminiModels.js';
+import {
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_GEMINI_THINKING_LEVEL,
+  geminiThinkingConfigFor,
+  preferredGeminiTextModel,
+} from '../../../shared/geminiModels.js';
 import { apiRequest } from '../ai/apiRequest.js';
 import { MONSTER_MODEL_TYPES, MONSTER_COLORS, normalizeModelType, normalizeModelColor, normalizeVisualTags } from '../../../shared/monsterAppearance.js';
 import { randomUUID } from 'node:crypto';
@@ -28,7 +33,7 @@ import { crLabel, scaleCreature, validCR } from '../../../shared/creatureScaling
 
 // Models get deprecated over time, so try a list of current ones and fall
 // through on "model not found" (404). A configured model override wins.
-const FALLBACK_MODELS = [DEFAULT_GEMINI_MODEL, 'gemini-3.8-flash', 'gemini-2.5-pro'];
+const FALLBACK_MODELS = [DEFAULT_GEMINI_MODEL, 'gemini-3.1-pro-preview', 'gemini-3.8-flash', 'gemini-2.5-pro'];
 
 /** The model we last reached successfully, cached for the process. */
 let resolvedModel: string | null = null;
@@ -228,15 +233,22 @@ export async function callGemini(
   }
   if (!geminiEnabled() || opts.signal?.aborted) return null;
   for (const model of models) {
-    const result = await apiRequest<{candidates?: {content?: {parts?: {text?:string}[]}}[]}>(
+    const thinkingConfig = geminiThinkingConfigFor(model, DEFAULT_GEMINI_THINKING_LEVEL);
+    const generationConfig: Record<string, unknown> = {
+      ...(json ? { responseMimeType: 'application/json' } : {}),
+      ...(thinkingConfig ? { thinkingConfig } : {}),
+    };
+    const result = await apiRequest<{candidates?: {content?: {parts?: {text?:string;thought?:boolean}[]}}[]}>(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       {method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':config.geminiApiKey},
-        body:JSON.stringify({contents:[{parts:[{text:prompt},...(opts.images??[]).map(inlineData=>({inlineData}))]}],generationConfig:json?{responseMimeType:'application/json'}:{}})},
+        body:JSON.stringify({contents:[{parts:[{text:prompt},...(opts.images??[]).map(inlineData=>({inlineData}))]}],generationConfig})},
       {signal:opts.signal,timeoutMs:120000});
     if(!result || opts.signal?.aborted) return null;
     if(result.status===404 && !config.geminiModel) {resolvedModel=null;continue;}
     if(result.status!==200) return null;
-    const text=result.data?.candidates?.[0]?.content?.parts?.map(p=>p.text ?? '').join('').trim();
+    const text=result.data?.candidates?.[0]?.content?.parts
+      ?.filter(p=>!p.thought)
+      .map(p=>p.text ?? '').join('').trim();
     if(text) {resolvedModel=model;return text;}
     return null;
   }
