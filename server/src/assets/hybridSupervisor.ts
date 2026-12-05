@@ -346,29 +346,86 @@ export async function ensureHybridWorker(
   return task;
 }
 
+/** Return the local ComfyUI loopback port when auto-start is allowed, else `null`. */
+export function parseComfyPort(rawUrl: string, env: NodeJS.ProcessEnv = process.env): number | null {
+  if (
+    env.COMFY_AUTO_START === '0' ||
+    env.VITEST ||
+    env.NODE_ENV === 'test' ||
+    env.PLACEHOLDER_MODELS === '1' ||
+    !rawUrl
+  ) {
+    return null;
+  }
+  try {
+    const u = new URL(rawUrl);
+    if ((u.hostname !== '127.0.0.1' && u.hostname !== 'localhost') || u.protocol !== 'http:') return null;
+    const port = Number(u.port || 80);
+    if (!Number.isInteger(port) || port <= 1024 || port > 65535) return null;
+    return port;
+  } catch {
+    return null;
+  }
+}
+
+/** Locate the first portable ComfyUI install root across known user and system paths. */
+export function resolveComfyRoot(env: NodeJS.ProcessEnv = process.env): string | null {
+  const isComfyDir = (dir: string) =>
+    fs.existsSync(path.join(dir, 'python_embeded/python.exe')) &&
+    fs.existsSync(path.join(dir, 'ComfyUI/main.py'));
+
+  if (env.COMFY_ROOT !== undefined) {
+    const trimmed = env.COMFY_ROOT.trim();
+    return trimmed && isComfyDir(trimmed) ? trimmed : null;
+  }
+
+  const roots = [
+    'C:/ComfyUI_windows_portable',
+    'D:/ComfyUI_windows_portable',
+    path.join(os.homedir(), 'VisualReader/ComfyUI_windows_portable'),
+    path.join(os.homedir(), 'ComfyUI_windows_portable'),
+    ...listWindowsUserDirs().flatMap((u) => [
+      path.join(u, 'VisualReader/ComfyUI_windows_portable'),
+      path.join(u, 'ComfyUI_windows_portable'),
+    ]),
+  ];
+
+  return roots.find(isComfyDir) ?? null;
+}
+
+/** Whether local ComfyUI can be auto-started on demand for image generation tasks. */
+export function canAutoStartComfy(
+  rawUrl: string = config.comfyUrl,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return parseComfyPort(rawUrl, env) !== null && resolveComfyRoot(env) !== null;
+}
+
+/** Memory-safe launch args aligned with Visual Reader so both apps share one GPU cleanly. */
+export function buildComfyLaunchArgs(mainPy: string, port: number): string[] {
+  return [
+    '-s',
+    '-u',
+    mainPy,
+    '--port',
+    String(port),
+    '--enable-cors-header',
+    '*',
+    '--lowvram',
+    '--vram-headroom',
+    '4',
+    '--disable-pinned-memory',
+    '--cache-none',
+  ];
+}
+
 /**
- * Optionally auto-start local ComfyUI (:8188) if installed in a known portable
- * folder and not already listening.
+ * Reuse an already-running ComfyUI (:8188) if healthy, or start it on demand
+ * when an image generation task actually runs.
  */
 export async function ensureComfyServer(opts: { detachedDaemon?: boolean } = {}): Promise<boolean> {
-  if (
-    process.env.COMFY_AUTO_START === '0' ||
-    process.env.VITEST ||
-    process.env.NODE_ENV === 'test' ||
-    process.env.PLACEHOLDER_MODELS === '1' ||
-    !config.comfyUrl
-  ) {
-    return false;
-  }
-  let port: number;
-  try {
-    const u = new URL(config.comfyUrl);
-    if ((u.hostname !== '127.0.0.1' && u.hostname !== 'localhost') || u.protocol !== 'http:') return false;
-    port = Number(u.port || 80);
-    if (!Number.isInteger(port) || port <= 1024) return false;
-  } catch {
-    return false;
-  }
+  const port = parseComfyPort(config.comfyUrl);
+  if (port === null) return false;
 
   try {
     const res = await fetch(`${config.comfyUrl}/system_stats`, { signal: AbortSignal.timeout(2000) });
@@ -381,23 +438,7 @@ export async function ensureComfyServer(opts: { detachedDaemon?: boolean } = {})
   const existing = inflight.get(key);
   if (existing) return existing;
 
-  const roots = [
-    process.env.COMFY_ROOT,
-    'C:/ComfyUI_windows_portable',
-    'D:/ComfyUI_windows_portable',
-    path.join(os.homedir(), 'VisualReader/ComfyUI_windows_portable'),
-    path.join(os.homedir(), 'ComfyUI_windows_portable'),
-    ...listWindowsUserDirs().flatMap((u) => [
-      path.join(u, 'VisualReader/ComfyUI_windows_portable'),
-      path.join(u, 'ComfyUI_windows_portable'),
-    ]),
-  ].filter((x): x is string => !!x);
-
-  const comfyRoot = roots.find(
-    (r) =>
-      fs.existsSync(path.join(r, 'python_embeded/python.exe')) &&
-      fs.existsSync(path.join(r, 'ComfyUI/main.py')),
-  );
+  const comfyRoot = resolveComfyRoot();
   if (!comfyRoot) return false;
 
   const task = (async () => {
@@ -413,19 +454,7 @@ export async function ensureComfyServer(opts: { detachedDaemon?: boolean } = {})
         if (!opts.detachedDaemon) registerExitCleanup();
         child = spawn(
           pyExe,
-          [
-            '-s',
-            '-u',
-            mainPy,
-            '--port',
-            String(port),
-            '--enable-cors-header',
-            '*',
-            '--vram-headroom',
-            '4',
-            '--disable-pinned-memory',
-            '--cache-classic',
-          ],
+          buildComfyLaunchArgs(mainPy, port),
           {
             cwd: comfyRoot,
             windowsHide: true,
