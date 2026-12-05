@@ -76,6 +76,7 @@ import {
   frameMapPrompt,
   DEFAULT_MAP_NEGATIVE,
 } from './ai/comfy.js';
+import { canAutoStartComfy } from './assets/hybridSupervisor.js';
 import { abilityKey } from '../../shared/hitFeatures.js';
 import { searchSpells, getSpell, getAllSpells } from './spells/srd.js';
 import { searchFeatures, getFeature } from './features/srd.js';
@@ -605,9 +606,11 @@ export function createApiRouter(io: IOServer): Router {
   // when a local ComfyUI is actually reachable.
   router.get('/comfy/status', async (_req, res) => {
     const reachable = await refreshComfy();
+    const autoStartable = !reachable && canAutoStartComfy();
     res.json({
       reachable,
-      available: reachable || geminiEnabled(),
+      available: reachable || autoStartable || geminiEnabled(),
+      autoStartable,
       models: reachable ? await listComfyModels() : [],
       loras: reachable ? await listComfyLoras() : [],
       defaultModel: config.comfyModel,

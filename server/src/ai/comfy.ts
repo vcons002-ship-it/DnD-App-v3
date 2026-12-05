@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { config } from '../config.js';
+import { ensureComfyServer } from '../assets/hybridSupervisor.js';
 import { normalizeComfyWorkflow } from '../../../shared/comfyPresets.js';
 import { buildFlux3Graph, FLUX3_FILES, isFlux3Model } from './flux3.js';
 
@@ -320,6 +321,9 @@ export async function generateImage(
   const base = config.comfyUrl;
   if (!base) return { error: 'ComfyUI URL is not set in Settings.' };
   if (!prompt.trim()) return { error: 'Empty prompt.' };
+  if (await ensureComfyServer()) {
+    reachable = true;
+  }
   const clientId = randomUUID();
   const cleanPrompt = prompt.trim().slice(0, 12000);
   const negative = (opts.negative ?? DEFAULT_NEGATIVE).slice(0, 2000);

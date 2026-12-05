@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildComfyLaunchArgs,
+  canAutoStartComfy,
   parseLocalWorkerPort,
   resolveAssetBlender,
   resolveAssetPython,
@@ -28,5 +30,24 @@ describe('hybridSupervisor', () => {
   it('returns null launch specs when nonexistent roots are supplied', () => {
     expect(resolveHybridWorkerSpec('shape', 42005, { HUNYUAN_SHAPE_ROOT: 'C:/nonexistent-hunyuan-root' })).toBeNull();
     expect(resolveHybridWorkerSpec('paint', 42004, { HUNYUAN_PAINT_ROOT: 'C:/nonexistent-hunyuan-root' })).toBeNull();
+  });
+
+  it('builds memory-safe ComfyUI launch args matching Visual Reader', () => {
+    const args = buildComfyLaunchArgs('C:/ComfyUI/main.py', 8188);
+    expect(args).toContain('--lowvram');
+    expect(args).toContain('--cache-none');
+    expect(args).toContain('--disable-pinned-memory');
+    expect(args.slice(args.indexOf('--vram-headroom'), args.indexOf('--vram-headroom') + 2)).toEqual([
+      '--vram-headroom',
+      '4',
+    ]);
+    expect(args).not.toContain('--cache-classic');
+  });
+
+  it('gates canAutoStartComfy on env flags, loopback URL, and installed ComfyUI root', () => {
+    expect(canAutoStartComfy('http://127.0.0.1:8188', { COMFY_AUTO_START: '0' })).toBe(false);
+    expect(canAutoStartComfy('http://127.0.0.1:8188', { VITEST: 'true' })).toBe(false);
+    expect(canAutoStartComfy('http://192.168.1.50:8188', {})).toBe(false);
+    expect(canAutoStartComfy('http://127.0.0.1:8188', { COMFY_ROOT: 'C:/nonexistent-comfy-root' })).toBe(false);
   });
 });
