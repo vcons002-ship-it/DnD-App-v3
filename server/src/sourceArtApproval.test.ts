@@ -88,6 +88,17 @@ it('asks for reconstruction-friendly realism and identical orthographic views, n
   expect(prompt).toContain('Same subject, scale');expect(prompt).not.toContain('Detailed painted miniature');
 });
 
+it('grounds monster prompts in canonical D&D 5e lore and omits handheld weapons for natural-attack beasts',()=>{
+  const gorgon=referenceArtPrompt({id:'g',family:'gorgon',subjectFamily:'gorgon',artBrief:'Creature: Gorgon. Type: Large monstrosity.\nWeapons: Gore (melee), Hooves (melee).',state:'queued',attempts:0,stage:'',updatedAt:''});
+  expect(gorgon).toContain('Dungeons & Dragons 5e (D&D 5e) gorgon monster');
+  expect(gorgon).toContain('no three-quarter angles');
+  expect(gorgon).toContain('Do not add handheld weapons');
+  expect(gorgon).not.toContain('weapon held ready for combat');
+
+  const orc=referenceArtPrompt({id:'o',family:'orc',subjectFamily:'orc',artBrief:'Creature: Orc. Type: Medium humanoid.\nWeapons: Greataxe (melee), Javelin (ranged).',state:'queued',attempts:0,stage:'',updatedAt:''});
+  expect(orc).toContain('weapon held ready for combat');
+});
+
 it('fits new hero models to the party silhouette instead of the monster height target',()=>{
   expect(productionTargetHeight({sourceCharacterId:'pc',subjectFamily:'elf'})).toBe(1.45);
   expect(productionTargetHeight({sourceCharacterId:'pc',subjectFamily:'human'})).toBe(1.45);
