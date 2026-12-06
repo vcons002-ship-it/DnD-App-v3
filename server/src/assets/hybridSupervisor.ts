@@ -204,6 +204,9 @@ export function resolveHybridWorkerSpec(
     const childEnv: NodeJS.ProcessEnv = {
       ...env,
       PYTHONUNBUFFERED: '1',
+      PYTHONIOENCODING: 'utf-8',
+      PYTHONUTF8: '1',
+      PYTORCH_CUDA_ALLOC_CONF: env.PYTORCH_CUDA_ALLOC_CONF || 'expandable_segments:True,max_split_size_mb:512',
       ...(fs.existsSync(hfHome)
         ? {
             HF_HOME: hfHome,
@@ -244,6 +247,9 @@ export function resolveHybridWorkerSpec(
   const childEnv: NodeJS.ProcessEnv = {
     ...env,
     PYTHONUNBUFFERED: '1',
+    PYTHONIOENCODING: 'utf-8',
+    PYTHONUTF8: '1',
+    PYTORCH_CUDA_ALLOC_CONF: env.PYTORCH_CUDA_ALLOC_CONF || 'expandable_segments:True,max_split_size_mb:512',
     ...(fs.existsSync(hfHub)
       ? {
           HF_HOME: hfHub,
@@ -344,6 +350,37 @@ export async function ensureHybridWorker(
 
   inflight.set(key, task);
   return task;
+}
+
+/**
+ * Stop a managed local Hunyuan worker (`shape` or `paint`) so its CUDA context
+ * and allocator memory are 100% released by the OS before the next stage or
+ * while the queue is idle. Leaves externally launched / non-local workers alone.
+ */
+export async function stopHybridWorker(
+  kind: 'shape' | 'paint',
+  baseUrl: string,
+): Promise<void> {
+  const port = parseLocalWorkerPort(baseUrl);
+  if (port === null) return;
+  const key = `${kind}:${port}`;
+  const child = managedChildren.get(key);
+  if (!child) return;
+  managedChildren.delete(key);
+  if (child.exitCode !== null || child.killed) return;
+  await new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(done, 3000);
+    child.once('exit', done);
+    try {
+      child.kill();
+    } catch {
+      done();
+    }
+  });
 }
 
 /** Return the local ComfyUI loopback port when auto-start is allowed, else `null`. */
@@ -496,19 +533,15 @@ export async function ensureComfyServer(opts: { detachedDaemon?: boolean } = {})
 }
 
 /**
- * Non-blocking background warmup called on server startup. Both Hunyuan workers
- * keep their GPU pipelines unloaded (`0 MB` VRAM) until an asset job executes.
+ * Hunyuan workers now start on demand per stage (shape -> stop -> paint -> stop)
+ * so both CUDA contexts never compete for VRAM at the same time.
  */
 export function warmHybridWorkers(
-  urls = {
+  _urls = {
     shape: process.env.HUNYUAN_SHAPE_URL || 'http://127.0.0.1:42005',
     paint: process.env.HUNYUAN_PAINT_URL || 'http://127.0.0.1:42004',
   },
 ) {
-  if (parseLocalWorkerPort(urls.shape) !== null) {
-    void ensureHybridWorker('shape', urls.shape).catch(() => {});
-  }
-  if (parseLocalWorkerPort(urls.paint) !== null) {
-    void ensureHybridWorker('paint', urls.paint).catch(() => {});
-  }
+  // Intentionally lazy: `runHybridPipeline` starts each worker only when its
+  // stage runs and stops it afterward so VRAM stays free for ComfyUI/Ollama/3D.
 }

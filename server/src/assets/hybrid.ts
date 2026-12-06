@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {ProductionError} from './queue.js';
-import {ensureHybridWorker} from './hybridSupervisor.js';
+import {ensureHybridWorker,stopHybridWorker} from './hybridSupervisor.js';
 import {postWorkerJSON} from './workerTransport.js';
 
 export const HYBRID_POLICY={id:'hybrid-2mv-21-v1',alignment:'hybrid-alignment-v1',steps:75,guidance:5.5,seed:923300,resolution:512,num_chunks:10000,faces:120000,paintResolution:768,views:6,atlas:4096,paintSeed:0} as const;
@@ -93,7 +93,15 @@ export async function runHybridPipeline(refs:string,work:string,referenceHash:st
   const alignedPaths=Object.fromEntries(HYBRID_VIEWS.map(v=>[v,aligned.views[v].output]));
   progress('Building multiview geometry · 75 steps');
   const shape=await stage('shape',urls.shape,'/shape',{reference_paths:alignedPaths,steps:75,guidance:5.5,seed:923300,resolution:512,num_chunks:10000});
+  // Release the shape worker's CUDA context before loading the 2.1 paint pipeline
+  // so both models never compete for VRAM and spill over into slow system RAM.
+  await stopHybridWorker('shape',urls.shape);
   progress('Painting four-reference Hunyuan 2.1 materials');
-  const paint=await stage('paint',urls.paint,'/trial',{mesh_path:shape.output,reference_paths:HYBRID_VIEWS.map(v=>alignedPaths[v]),faces:120000,resolution:768,views:6,atlas:4096});
+  let paint:RecordValue;
+  try{
+    paint=await stage('paint',urls.paint,'/trial',{mesh_path:shape.output,reference_paths:HYBRID_VIEWS.map(v=>alignedPaths[v]),faces:120000,resolution:768,views:6,atlas:4096});
+  }finally{
+    await stopHybridWorker('paint',urls.paint);
+  }
   return {painted:paint.output as string,cacheRoot:root,alignment:aligned,shape,paint};
 }
