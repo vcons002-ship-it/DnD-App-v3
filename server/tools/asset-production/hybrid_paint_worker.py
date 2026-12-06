@@ -17,6 +17,13 @@ import traceback
 
 sys.path.insert(0, str(Path.cwd()))
 sys.path.insert(0, str(Path.cwd() / 'hy3dpaint'))
+# Prevent Windows cp1252 UnicodeEncodeError when upstream Hunyuan prints Chinese status text.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, 'reconfigure'):
+        try:
+            _stream.reconfigure(encoding='utf-8', errors='replace')
+        except Exception:
+            pass
 from torchvision_fix import apply_fix
 apply_fix()
 import torch
@@ -89,7 +96,7 @@ def initialise():
         ('mesh = mesh_uv_wrap(mesh)',
          'TRIAL_STATUS["stage"] = "UV unwrap"\n    mesh = mesh_uv_wrap(mesh)\n    TRIAL_STATUS["stage"] = "rendering control views"'),
         ('multiviews_pbr = self.models["multiview_model"](',
-         'TRIAL_STATUS["stage"] = "PBR diffusion"\n    multiviews_pbr = self.models["multiview_model"]('),
+         'TRIAL_STATUS["stage"] = "PBR diffusion"\n    torch.cuda.empty_cache()\n    multiviews_pbr = self.models["multiview_model"]('),
         ('enhance_images = {}', 'TRIAL_STATUS["stage"] = "upscaling generated views"\n    self.models["multiview_model"].pipeline.to("cpu")\n    torch.cuda.empty_cache()\n    enhance_images = {}'),
         ('enhance_images["albedo"][i] = self.models["super_model"]',
          'TRIAL_STATUS["stage"] = f"upscaling view {i+1}"\n        enhance_images["albedo"][i] = self.models["super_model"]'),
@@ -102,6 +109,17 @@ def initialise():
     status['referenceAdapterSha256'] = patch_method(type(pipe.models['multiview_model']), 'forward_one', [
         ('input_images[0:1],', 'input_images,'),
     ])
+    # Zero-quality-loss diffusers VRAM savers to prevent CUDA allocator spillover
+    # past 32 GB during 6-view + 4-ref 768x768 PBR diffusion.
+    inner_pipe = getattr(pipe.models.get('multiview_model'), 'pipeline', None)
+    if inner_pipe is not None:
+        try:
+            if hasattr(inner_pipe, 'enable_vae_slicing'):
+                inner_pipe.enable_vae_slicing()
+            if hasattr(inner_pipe, 'enable_attention_slicing'):
+                inner_pipe.enable_attention_slicing('auto')
+        except Exception:
+            pass
 
 
 @app.get('/health')
