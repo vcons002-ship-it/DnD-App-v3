@@ -109,15 +109,13 @@ def initialise():
     status['referenceAdapterSha256'] = patch_method(type(pipe.models['multiview_model']), 'forward_one', [
         ('input_images[0:1],', 'input_images,'),
     ])
-    # Zero-quality-loss diffusers VRAM savers to prevent CUDA allocator spillover
-    # past 32 GB during 6-view + 4-ref 768x768 PBR diffusion.
+    # Zero-quality-loss VAE slicing (do NOT call enable_attention_slicing:
+    # Hunyuan 2.1 uses a custom 4D multiview attention processor).
     inner_pipe = getattr(pipe.models.get('multiview_model'), 'pipeline', None)
     if inner_pipe is not None:
         try:
             if hasattr(inner_pipe, 'enable_vae_slicing'):
                 inner_pipe.enable_vae_slicing()
-            if hasattr(inner_pipe, 'enable_attention_slicing'):
-                inner_pipe.enable_attention_slicing('auto')
         except Exception:
             pass
 
