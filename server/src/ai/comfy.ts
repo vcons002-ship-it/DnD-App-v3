@@ -307,7 +307,7 @@ export type ComfyImageOpts = {
 };
 
 /** Either a saved image path or a human-readable reason it failed (shown to the DM). */
-export type ComfyResult = { path: string } | { error: string };
+export type ComfyResult = { path: string } | { error: string; completionUnconfirmed?: boolean };
 
 /**
  * Generate one image from `prompt` and save it under uploads. Returns the
@@ -396,6 +396,8 @@ export async function generateImage(
     };
   }
 
+  // A lost /prompt response can still leave a job on the GPU.
+  let completionUnconfirmed = true;
   try {
     const queued = await fetch(`${base}/prompt`, {
       method: 'POST',
@@ -407,7 +409,7 @@ export async function generateImage(
       return { error: await describeRejection(queued) };
     }
     const { prompt_id: promptId } = (await queued.json()) as { prompt_id?: string };
-    if (!promptId) return { error: 'ComfyUI did not queue the job.' };
+    if (!promptId) return { error: 'ComfyUI did not confirm the queued job.', completionUnconfirmed };
 
     // Poll history until the run produces an image (CPU generation can be slow).
     const deadline = Date.now() + 600_000;
@@ -425,6 +427,7 @@ export async function generateImage(
       if (!entry) continue;
       const img = firstImage(entry.outputs);
       if (img) {
+        completionUnconfirmed = false;
         const saved = await saveFromView(base, img);
         return saved ? { path: saved } : { error: 'The generated image could not be retrieved from ComfyUI.' };
       }
@@ -432,9 +435,9 @@ export async function generateImage(
         return { error: 'ComfyUI errored while running the workflow — see its console for details.' };
       }
     }
-    return { error: 'ComfyUI generation timed out.' };
+    return { error: 'ComfyUI generation timed out.', completionUnconfirmed };
   } catch (err) {
-    return { error: `Could not reach ComfyUI: ${(err as Error).message}` };
+    return { error: `Could not reach ComfyUI: ${(err as Error).message}`, ...(completionUnconfirmed ? { completionUnconfirmed } : {}) };
   }
 }
 

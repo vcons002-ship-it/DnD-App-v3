@@ -1,5 +1,5 @@
 /** Geometry tier preparation and offline comparison. No catalogs or campaign rows change.
- * INPUTS.json: {id:{master:"textured 120k GLB",current:"shipped based GLB"}}.
+ * INPUTS.json: {id:{master:"textured 120k GLB",current:"shipped based GLB",baseDiameter:1}}.
  * Match retained UV vertices to recover the existing figure's uniform fit,
  * retain its exact textures/materials/base, then reduce each tier from the master.
  */
@@ -11,11 +11,16 @@ import {copyToDocument,transformPrimitive,simplifyPrimitive,prune,unpartition} f
 import {Matrix4,Vector3} from 'three';
 import {MeshoptSimplifier} from 'meshoptimizer';
 import {createDeliveryIO,optimizeDelivery} from '../../server/tools/asset-production/lossless_delivery.mjs';
+import {chooseMiniatureDetail,measureMiniatureScreenError} from './miniature-screen-error.mjs';
 const [input,outArg,...flags]=process.argv.slice(2);
 assert(input&&outArg,'Usage: node trial-generated-quality.mjs INPUTS.json NEW_OUTPUT_DIR');
-assert(flags.every(f=>['--high-only','--character-tiers'].includes(f))&&flags.length<=1,'Choose --high-only or --character-tiers');
+assert(flags.every(f=>['--high-only','--character-tiers','--pixel-creature','--pixel-character'].includes(f))&&flags.length<=1,'Choose one tier policy');
 const production=flags.length>0;
-const targets=flags.includes('--high-only')?[120000]:flags.includes('--character-tiers')?[60000,120000]:[40000,60000,120000];
+const measured=flags.some(f=>f.startsWith('--pixel-'));
+const targets=measured?[30000,40000,60000,90000,120000]:flags.includes('--high-only')?[120000]:flags.includes('--character-tiers')?[60000,120000]:[40000,60000,120000];
+const review = flags.includes('--pixel-character')
+  ? [{tier:'balanced',pixels:300,budget:1,max:60000},{tier:'high',pixels:420,budget:.75,max:120000}]
+  : [{tier:'high',pixels:420,budget:.75,max:120000}];
 const out=path.resolve(outArg);await fs.mkdir(out,{recursive:false});
 const specs=JSON.parse(await fs.readFile(input,'utf8')),io=await createDeliveryIO();await MeshoptSimplifier.ready;
 const hash=b=>createHash('sha256').update(b).digest('hex');
@@ -49,6 +54,7 @@ for(const[id,spec]of Object.entries(specs)){
   const currentFile=`${id}-current.glb`;await fs.writeFile(path.join(out,currentFile),currentBytes);
   models.push({id,tier:'current',label:'Current / Battlefield',filename:currentFile,bytes:currentBytes.length,triangles:count(current),sha256:hash(currentBytes),textureHashes,alignment:fit});
  }
+ const candidates=[];
  for(const target of targets){
   const doc=await io.read(spec.current),old=body(doc),material=old.primitive.getMaterial(),p=copyToDocument(doc,master,[masterBody.primitive]).get(masterBody.primitive);p.setMaterial(material);
   const fitMatrix=new Matrix4().makeScale(fit.scale,fit.scale,fit.scale);fitMatrix.setPosition(...fit.translation);
@@ -58,10 +64,31 @@ for(const[id,spec]of Object.entries(specs)){
   if(target<before)simplifyPrimitive(p,{simplifier:MeshoptSimplifier,ratio:target/before,error,lockBorder:true});
   await doc.transform(prune(),unpartition());
   assert.deepEqual(doc.getRoot().listTextures().map(t=>hash(t.getImage())),textureHashes,'All tiers use the existing texture bytes before delivery encoding');
+  candidates.push({doc,body:body(doc),target,error,triangles:count(doc)});
+ }
+ let selections=candidates.map(candidate=>({candidate,tier:String(candidate.target)}));
+ if(measured){
+  const reference=candidates.at(-1);
+  const [baseError,...errors]=measureMiniatureScreenError(reference.body,[currentBody,...candidates.map(candidate=>candidate.body)],spec.baseDiameter);
+  candidates.forEach((candidate,i)=>{candidate.screenError=errors[i];});
+  const ordered=[...candidates].sort((a,b)=>a.triangles-b.triangles);
+  const baseTriangles=count(current);
+  selections=review.flatMap(({tier,pixels,budget,max})=>{
+    const eligible=ordered.filter(candidate=>candidate.triangles>baseTriangles&&candidate.target<=max);
+    const selected=chooseMiniatureDetail(baseError,eligible.map(candidate=>({candidate,error:candidate.screenError})),budget,pixels);
+    return selected?[{candidate:selected.candidate,tier,minPixels:Math.ceil(budget/baseError)}]:[];
+  });
+  await fs.writeFile(path.join(out,`${id}-screen-error.json`),JSON.stringify({
+    baseError,candidates:ordered.map(({target,triangles,screenError})=>({target,triangles,screenError})),
+    policy:review,selections:selections.map(({candidate,tier,minPixels})=>({tier,minPixels,target:candidate.target})),
+  },null,2));
+ }
+ for(const {candidate,tier,minPixels} of selections){
+  const {doc,body:{primitive:p},target,error}=candidate;
   const delivery=await optimizeDelivery(doc,io),check=await io.readBinary(delivery.bytes),filename=`${id}-${target}-${delivery.receipt.sha256.slice(0,12)}.glb`,triangles=count(check);
   await fs.writeFile(path.join(out,filename),delivery.bytes);
-  const receipt={id,tier:String(target),label:`${Math.round(target/1000)}k target`,filename,sha256:delivery.receipt.sha256,bytes:delivery.bytes.length,triangles,bodyTriangles:p.getIndices().getCount()/3,sourceMaster:spec.master,sourceMasterSha256:hash(masterBytes),current:spec.current,currentSha256:hash(currentBytes),textureHashes,alignment:fit,reduction:{target,error,lockBorder:true,permissive:false,fromMaster:true},delivery:delivery.receipt};
-  await fs.writeFile(path.join(out,`${id}-${target}.json`),JSON.stringify(receipt,null,2));models.push(receipt);console.log(`${id} ${target} target: ${triangles} triangles, ${(delivery.bytes.length/1e6).toFixed(2)} MB`);
+  const receipt={id,tier,...(minPixels===undefined?{}:{minPixels}),label:`${Math.round(target/1000)}k target`,filename,sha256:delivery.receipt.sha256,bytes:delivery.bytes.length,triangles,bodyTriangles:p.getIndices().getCount()/3,sourceMaster:spec.master,sourceMasterSha256:hash(masterBytes),current:spec.current,currentSha256:hash(currentBytes),textureHashes,alignment:fit,reduction:{target,error,lockBorder:true,permissive:false,fromMaster:true},delivery:delivery.receipt};
+  await fs.writeFile(path.join(out,`${id}-${tier}.json`),JSON.stringify(receipt,null,2));models.push(receipt);console.log(`${id} ${target} target: ${triangles} triangles, ${(delivery.bytes.length/1e6).toFixed(2)} MB`);
  }
  assert.equal(hash(await fs.readFile(spec.master)),hash(masterBytes));assert.equal(hash(await fs.readFile(spec.current)),hash(currentBytes));
 }

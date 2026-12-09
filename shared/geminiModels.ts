@@ -2,12 +2,12 @@
 export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 export const DEFAULT_GEMINI_THINKING_LEVEL = 'LOW' as const;
 export type GeminiThinkingLevel = 'LOW' | 'MEDIUM' | 'HIGH';
-export const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-3-pro-image';
+export const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-nano-banana-3';
 
 export function upgradeLegacyGeminiModel(value: string | undefined, image = false): string {
   const name = value?.trim() ?? '';
   const old = image
-    ? /^gemini-(?:2\.5-flash-image(?:-preview)?|3\.1-flash-image|3-pro-image-preview)$/
+    ? /^gemini-(?:2\.5-flash-image(?:-preview)?|3\.1-flash-image|3-pro-image(?:-preview)?)$/
     : /^gemini-(?:flash-latest|pro-latest|2\.5-(?:flash(?:-lite)?|pro)|3(?:\.1)?-(?:flash(?:-lite)?|pro)(?:-preview)?|3\.[5-8]-flash(?:-lite)?)$/;
   return !name || old.test(name)
     ? image

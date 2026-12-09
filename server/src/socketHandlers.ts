@@ -1586,14 +1586,21 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
             if(p.heldWeapon!==undefined&&p.heldWeapon!=='Unarmed'&&!c.weapons.some(w=>w.name===p.heldWeapon))throw new Error('Choose a weapon from your character sheet, or Unarmed.');
             if(p.heightInches!==undefined&&!validCharacterHeight(p.heightInches))throw new Error('Choose a height between 0 ft 6 in and 20 ft, in whole inches.');
             if(p.view!==undefined&&!['front','back','left','right'].includes(p.view))throw new Error('Choose a reference view.');
+            if(typeof p.expectedRevision!=='number'||!Number.isSafeInteger(p.expectedRevision)||p.expectedRevision<1)throw new Error('Refresh token crafting before regenerating source art.');
             const heightInches=p.heightInches??c.heightInches;
-            if(!queue.regenerateArt(previous.id,heroArtBrief({...c,heightInches},p.appearance.trim(),p.heldWeapon),isDm(),p.heldWeapon,{heightInches,view:p.view,sourceIcon:c.icon,sourceModelType:c.modelType}))throw new Error('Wait for source art before requesting another version.');
+            if(!queue.regenerateArt(previous.id,heroArtBrief({...c,heightInches},p.appearance.trim(),p.heldWeapon),isDm(),p.heldWeapon,{heightInches,view:p.view,sourceIcon:c.icon,sourceModelType:c.modelType,expectedRevision:p.expectedRevision}))throw new Error('The crafting job changed. Review its current status before regenerating.');
             db.prepare('UPDATE characters SET appearance=?,height_inches=? WHERE id=?').run(p.appearance.trim(),heightInches??null,c.id);
           }else throw new Error('Choose approve or regenerate.');
           ack({ok:true,job:queue.snapshot().jobs.find(j=>j.id===previous.id)!});
         }
         else if(p.retry){if(!previous||!queue.retry(previous.id))throw new Error('There is no failed token craft to retry.');ack({ok:true,job:queue.snapshot().jobs.find(j=>j.id===previous.id)!});}
-        else ack({ok:true,job:craftHeroToken(queue,c,p.appearance,false,p.heldWeapon,{dm:isDm(),playerId:commandConnection()?.playerId},p.heightInches)});
+        else {
+          if((p.expectedJobId??null)!==(previous?.id??null)){
+            if(!previous)throw new Error('Refresh token crafting before starting a new job.');
+            ack({ok:true,job:previous});return;
+          }
+          ack({ok:true,job:craftHeroToken(queue,c,p.appearance,false,p.heldWeapon,{dm:isDm(),playerId:commandConnection()?.playerId},p.heightInches)});
+        }
         afterChange();
       }catch(e){ack({ok:false,error:e instanceof Error?e.message:'Token crafting could not start. Your character is still playable.'});}
     });

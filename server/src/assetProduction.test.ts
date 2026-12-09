@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AssetQueue, ProductionError } from './assets/queue.js';
-import { creatureArtBrief, productionFamily, verifiedTextureViews, type ProducedMiniature } from '../../shared/assetProduction.js';
+import { AssetQueue, LocalSourceArtRequired, ProductionError, SourceArtApprovalRequired } from './assets/queue.js';
+import { creatureArtBrief, productionFamily, verifiedTextureViews, type AssetJob, type ProducedMiniature, type SourceArt } from '../../shared/assetProduction.js';
 import { setAssetProductionListener } from './assets/hooks.js';
 import { createSession, createMonsterTemplate, updateMonster, instantiateMonster } from './sessions.js';
 
@@ -84,6 +84,52 @@ it('persists pending jobs and pause state across server restart', async () => {
   const resumed = new AssetQueue(file(), producer); resumed.start(); expect(producer).not.toHaveBeenCalled();
   resumed.pause(false); await vi.waitFor(() => expect(resumed.snapshot().models).toHaveLength(1));
   expect(new AssetQueue(file(), producer).snapshot().models[0].id).toBe('elephant');
+});
+
+it('runs a single local job while cloud sheets continue, including a cancelled sheet and a local fallback', async () => {
+  const art: SourceArt = { sha256: 'a'.repeat(64), sheetUrl: '/uploads/miniatures/sheet.png', views: [] };
+  const sheet = new Map<string, { resolve: (art: SourceArt) => void; reject: (error: unknown) => void; signal: AbortSignal }>();
+  const cloud = (job: AssetJob, _progress: unknown, signal: AbortSignal) =>
+    new Promise<SourceArt>((resolve, reject) => sheet.set(job.id, { resolve, reject, signal }));
+  const local = new Map<string, { resolve: (model: ProducedMiniature) => void; reject: (error: unknown) => void }>();
+  const worker = vi.fn((job: AssetJob, _progress: unknown, _reference: unknown, _signal?: AbortSignal, _backup?: boolean) =>
+    new Promise<ProducedMiniature>((resolve, reject) => local.set(job.id, { resolve, reject })));
+  const queue = new AssetQueue(file(), worker, undefined, { enabled: () => true, produce: cloud });
+  const [a,b,c] = ['Test Alpha', 'Test Beta', 'Test Gamma'].map(name => queue.enqueue({ name })!);
+  queue.start();
+  expect(sheet.size).toBe(3);
+  sheet.get(a.id)!.resolve(art);
+  await vi.waitFor(() => expect(queue.approveArt(a.id, art.sha256)).toBe(true));
+  expect(local.has(a.id)).toBe(true);
+  sheet.get(b.id)!.reject(new LocalSourceArtRequired());
+  expect(queue.cancel(c.id)).toBe(true);
+  expect(sheet.get(c.id)!.signal.aborted).toBe(true);
+  sheet.get(c.id)!.resolve(art);
+  await vi.waitFor(() => {
+    expect(queue.snapshot().jobs.map(j => j.state)).toEqual(['running', 'queued', 'cancelled']);
+    expect(worker).toHaveBeenCalledTimes(1);
+  });
+  const d = queue.enqueue({ name: 'Test Delta' })!;
+  expect(sheet.has(d.id)).toBe(true);
+  local.get(a.id)!.resolve(model(a.family));
+  await vi.waitFor(() => expect(local.has(b.id)).toBe(true));
+  expect(worker.mock.calls[1][4]).toBe(true);
+  local.get(b.id)!.reject(new SourceArtApprovalRequired(art));
+  sheet.get(d.id)!.resolve(art);
+  await vi.waitFor(() => expect(queue.snapshot().jobs.map(j => j.state))
+    .toEqual(['ready', 'awaiting_approval', 'cancelled', 'awaiting_approval']));
+});
+
+it('holds an interrupted cloud sheet for explicit retry and keeps the rest of the queue available', () => {
+  fs.writeFileSync(file(), JSON.stringify({
+    paused: false, jobs: [{ id: 'interrupted', family: 'elephant', state: 'running', attempts: 1 }],
+    activeSourceArt: ['interrupted'], models: [],
+  }));
+  const producer = vi.fn();
+  const queue = new AssetQueue(file(), producer);
+  queue.start();
+  expect(queue.snapshot()).toMatchObject({ paused: false, jobs: [{ state: 'failed', error: expect.stringContaining('source art') }] });
+  expect(producer).not.toHaveBeenCalled();
 });
 
 it('holds interrupted GPU jobs for an explicit retry instead of resubmitting on boot', () => {

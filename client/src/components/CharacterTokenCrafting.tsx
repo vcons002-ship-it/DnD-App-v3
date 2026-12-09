@@ -18,14 +18,33 @@ export function CharacterTokenCrafting({character}:{character:Character}) {
   const [appearance,setAppearance]=useState(character.appearance??'');
   const [height,setHeight]=useState(character.heightInches??suggestedCharacterHeight(character.race));
   const [now,setNow]=useState(Date.now());const operation=useRef(0),request=useRef(0),applied=useRef(0);
+  const submitting=useRef(false);
   useEffect(()=>{setJob(null);setError('');setHeight(character.heightInches??suggestedCharacterHeight(character.race));operation.current++;},[character.id]);
   useEffect(()=>{setHeldWeapon('Unarmed');},[character.id]);
   useEffect(()=>{if(job?.heldWeapon)setHeldWeapon(job.heldWeapon);},[job?.id,job?.heldWeapon]);
   useEffect(()=>{setAppearance(character.appearance??'');},[character.id,character.appearance]);
-  useEffect(()=>{let alive=true;const refresh=async()=>{const version=operation.current,seq=++request.current;const r=await getStatus(character.id);if(!alive||version!==operation.current||seq<applied.current)return;applied.current=seq;if(r.ok){setJob(r.job);setPaused(r.paused);}else setError(r.error);};void refresh();const timer=setInterval(refresh,2500);return()=>{alive=false;clearInterval(timer);};},[character.id,getStatus]);
+  useEffect(()=>{let alive=true;const refresh=async()=>{const version=operation.current,seq=++request.current;const r=await getStatus(character.id);if(!alive||submitting.current||version!==operation.current||seq<applied.current)return;applied.current=seq;if(r.ok){setJob(r.job);setPaused(r.paused);}else setError(r.error);};void refresh();const timer=setInterval(refresh,2500);return()=>{alive=false;clearInterval(timer);};},[character.id,getStatus]);
   useEffect(()=>{if(!job||!['queued','running','cancelling'].includes(job.state))return;const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[job?.state]);
-  const submit=async(retry=false)=>{operation.current++;setBusy(true);setError('');const r=await craft(character.id,appearance,retry,heldWeapon,height);if(r.ok)setJob(r.job);else setError(r.error);setBusy(false);};
-  const reviewArt=async(action:'approve'|'regenerate'|'cancel',view?:SourceArtView)=>{if(!job)return;operation.current++;setBusy(true);setError('');const r=await review(character.id,job.id,action,job.sourceArt?.sha256??'',appearance,heldWeapon,height,view);if(r.ok)setJob(r.job);else setError(r.error);setBusy(false);};
+  const runCraftAction=async(send:()=>ReturnType<typeof craft>)=>{
+    if(submitting.current)return;
+    submitting.current=true;
+    const version=++operation.current;
+    setBusy(true);setError('');
+    try {
+      const result=await send();
+      if(version!==operation.current)return;
+      if(result.ok)setJob(result.job);
+      else setError(result.error);
+    } finally {
+      operation.current++;
+      submitting.current=false;
+      setBusy(false);
+    }
+  };
+  const submit=(retry=false)=>runCraftAction(()=>craft(character.id,appearance,retry,heldWeapon,height,job?.id??null));
+  const reviewArt=(action:'approve'|'regenerate'|'cancel',view?:SourceArtView)=>{
+    if(job)void runCraftAction(()=>review(character.id,job.id,action,job.sourceArt?.sha256??'',appearance,heldWeapon,height,view,job.referenceRevision??1));
+  };
   const resume=async()=>{setBusy(true);try{const r=await apiFetch('/api/assets/pause',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paused:false})});if(!r.ok)throw new Error();setPaused(false);}catch{setError('Could not resume crafting. Check your DM connection and try again.');}finally{setBusy(false);}};
   const pending=job&&assetJobPending(job),working=job&&['queued','running'].includes(job.state);
   const elapsed=job?Math.max(0,Math.floor((now-Date.parse(job.updatedAt))/1000)):0;

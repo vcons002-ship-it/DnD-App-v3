@@ -79,6 +79,24 @@ it('reserves denser creature geometry for on-screen High close-ups',()=>{
     expect(miniatureForLod(model,'high','low')).toBe(model);
   }
 });
+it('preserves measured thresholds from bundled and generated assets',async()=>{
+  const bandit=MINIATURES['human-bandit'];
+  const high=miniatureForLod(bandit,'high','high');
+  expect(high.highDetail).toMatchObject({triangles:40764,minPixels:263});
+  expect(miniatureForPreload(bandit,'high').url).toBe(bandit.url);
+  const balancedDetail={url:'/uploads/miniatures/measured-balanced.glb',bytes:5000000,triangles:30800,sha256:'a'.repeat(64),minPixels:280};
+  const model={id:'measured-hero',url:'/uploads/miniatures/measured-coarse.glb',baseDiameter:1,baseCenter:[0,0,0],triangles:20800,balancedDetail};
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,json:async()=>({models:[model]})}));
+  try {
+    await refreshMiniatureCatalog();
+    const hero=resolveMiniature('Measured hero','pc',{modelType:model.id})!;
+    expect(miniatureForLod(hero,'balanced','balanced').url).toBe(balancedDetail.url);
+    expect(miniatureForLod(hero,'high','high').url).toBe(model.url);
+    balancedDetail.minPixels=-4;
+    await refreshMiniatureCatalog();
+    expect(resolveMiniature('Measured hero','pc',{modelType:model.id})!.balancedDetail).toBeUndefined();
+  } finally { vi.unstubAllGlobals(); }
+});
 it.each(['hero-quality-test','druk'])('routes generated character %s to its own High, Balanced and Low models',async(id)=>{
   const detail=(tier:string,triangles:number)=>({url:`/uploads/miniatures/hero-${tier}.glb`,bytes:5000000,triangles,sha256:'a'.repeat(64)});
   const model={id,url:'/uploads/miniatures/hero-standard.glb',baseCenter:[0,0,0],baseDiameter:1,bytes:4000000,triangles:20256,sha256:'b'.repeat(64),highDetail:detail('high',120256),balancedDetail:detail('balanced',60256)};

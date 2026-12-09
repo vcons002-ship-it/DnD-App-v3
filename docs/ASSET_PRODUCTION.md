@@ -151,6 +151,26 @@ automated 3D reference art uses the image API first, with bounded connection
 retries, then the configured local image workflow as backup. No cloud mesh-generation
 provider is configured; Gemini image generation is not a GLB fallback.
 
+With Nano Banana 3 selected, up to three miniatures can each request a four-view
+sheet at the same time. Approval is per sheet. Approved jobs use one serial
+local lane, which also handles ComfyUI image fallbacks. Cloud requests can run
+while that lane is busy. A restart holds an interrupted image request for
+explicit retry. The queue pauses on an uncertain local worker result.
+
+Set `ASSET_DIRECT3D_ROOT` to the installed Direct3D-V3 worker directory (the
+directory containing `worker.py`) to enable optional local normal-map refinement.
+The installation needs its local weights and encoder cache, plus Python with
+NumPy, Pillow, SciPy and trimesh. The default interpreter is the worker's
+`.runtime` virtual environment, and the default weights are under
+`models/Direct3D-V3`. The example env file lists overrides for both and for the
+Hugging Face cache. The worker generates a full-detail donor on the serial lane
+using the aligned front view and native Hunyuan mesh. Blender bakes onto the
+exact UVs of the pixel-selected High tier. The app delivers a filtered 1K
+tangent-space normal map with that tier and retains the existing geometry and
+PBR textures. Standard and Balanced models keep their original downloads.
+When there is no selected High tier or refinement fails, the Hunyuan assets
+are still available. Existing models remain in the catalog.
+
 The worker checks Hunyuan, Python and Blender after source-art approval.
 An unavailable Hunyuan server pauses the queue. On interruption or an uncertain
 Hunyuan result, check that the previous remote job has ended before clicking
@@ -161,8 +181,11 @@ an interrupted running job is held for explicit retry instead of resubmitted.
 
 1. Generate a square 2K-or-larger four-panel turnaround and extract named front,
    back, left and right views. Save the prompt, original pixels and hashes.
+   With Nano Banana 3, the reference-art request uses Google's Interactions API
+   for native transparent PNGs. The same applies when refreshing a single view.
+   ComfyUI and other Gemini image models use the white-background prompt.
 2. Stop for approval of that exact reference revision. Existing models stay usable.
-3. Remove opaque backgrounds, then uniformly scale each silhouette to the same
+3. Use existing alpha or remove opaque backgrounds, then uniformly scale each silhouette to the same
    height and floor. Align a robust lower-torso silhouette axis at x=512 on a
    1024px square. Wide wings/tails reduce the shared height to remain in frame.
    The process never stretches images or independently recrops them afterward.
@@ -502,35 +525,42 @@ shared delivery and validation commands.
 
 ## Generated geometry tiers (19 October 2026)
 
-The common creature/hero/recraft pipeline now finishes the ordinary ~20k body
-first, then recovers an aligned ~120k body from the already-painted master using
-retained UV landmarks. Characters also receive a ~60k Balanced version. This is
-local geometry processing, with no additional AI requests. Every tier preserves
-the standard model's 2K texture pixels, materials, base and placement, and uses
-verified lossless delivery compression. Small base meshes add to these counts.
+The creature/hero/recraft pipeline finishes the ordinary ~20k model and aligns
+the painted master using retained UV landmarks. It compares ~30k, ~40k, ~60k,
+~90k, and ~120k body candidates against that master from nine camera angles.
+The comparison estimates silhouette and visible-surface depth error per unit
+of base diameter. Every tier reuses the standard model's texture pixels,
+materials, base, and placement. Small base meshes add to these counts.
 
-Generated characters use ~120k for High close-ups, ~60k for Balanced close-ups,
-and ~20k for Low and distant/off-screen views. Creatures use ~120k only for High
-close-ups and ~20k otherwise. Each mode requests at most two geometry files per
-family. Auto uses its resolved graphics preset. Existing zoom prefetch, viewport
-checks and hysteresis still apply. The custom bundled party models retain their
-previously reviewed tiers. User-uploaded GLBs keep their current import policy.
+The High tier picks the cheapest useful candidate within an estimated 0.75 px
+at a 420 CSS-pixel base diameter. Balanced heroes use 1 px at 300 CSS pixels,
+with a ~60k ceiling. If no eligible candidate meets budget, the worker can
+publish the one with the smallest error, provided it improves on the base by
+more than 25%. Assets whose base already meets the budget at the review size
+need no close-up file. This estimate samples geometry, while the matched
+renders provide separate checks on texture and shading.
 
-Optional detail metadata (`highDetail`, and `balancedDetail` for heroes) persists
-in the asset queue/catalog. Files are verified and published before catalog
-metadata. If a source cannot be safely aligned, the standard model still
-publishes, with a DM notice explaining that higher geometry was unavailable.
-No campaign migration or mass regeneration occurs. Reviewed elf paladin,
-bandit and goblin source hashes attach their tested alternatives; a recraft with
-a different source hash cannot inherit the old shape.
+The catalog stores the projected base diameter at which the coarse mesh
+exceeds budget as optional `minPixels` metadata on each detail file. The board
+checks that value with its existing visibility and zoom hysteresis. Each
+preset can request its base and one close-up per family, and Auto uses the
+resolved preset. Catalog entries without a measured threshold use their
+existing zoom thresholds. User uploads keep their current import policy.
+
+Publication still verifies the files before updating the catalog. An asset
+whose master cannot be safely aligned can publish the standard model. Offline
+review results attach by exact base hash. The bundled bandit's reviewed High
+file is 40,764 triangles including its base and has a 263 CSS-pixel threshold
+before hysteresis. Other existing families can be measured from their saved
+masters on recraft.
 
 Reproduce geometry preparation from an existing painted master and fitted model:
 
 ```sh
-node scripts/token-assets/trial-generated-quality.mjs inputs.json NEW_DIR --character-tiers
-node scripts/token-assets/trial-generated-quality.mjs inputs.json NEW_DIR --high-only
+node scripts/token-assets/trial-generated-quality.mjs inputs.json NEW_DIR --pixel-character
+node scripts/token-assets/trial-generated-quality.mjs inputs.json NEW_DIR --pixel-creature
 ```
 
-The character option creates only 60k/120k; creature creates only 120k. Without
-either option the offline comparison still produces 20k/40k/60k/120k candidates.
+Each entry in `inputs.json` has `master`, `current`, and `baseDiameter`. The
+fixed-tier options remain available for reproducing older comparisons.
 See [the measurements and comparison](GENERATED_TOKEN_GEOMETRY_TRIAL_2026_10_19.md).

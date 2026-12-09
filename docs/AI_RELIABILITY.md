@@ -17,12 +17,12 @@ for fallback, retry, recovery, and final failure. Notices are app-wide backend
 status and do not include prompts, raw errors, API keys, or hidden creature data.
 Normal successful local requests do not add status chatter.
 
-ComfyUI token-art, map, and decal requests use the same retry transport for a
-Gemini image backup. Configure Image API backup model in Settings; the default
-is gemini-3.1-flash-image (or GEMINI_IMAGE_MODEL). Controls remain available when
-ComfyUI is offline and a Gemini key is configured. Local LoRAs and custom graph
-nodes are not portable; the fallback uses the final prompt and target aspect
-ratio. The separate 2D-to-3D production pipeline has no in-game API fallback.
+Token art, maps, decals, and new miniature reference art try the Gemini image API
+first and use local ComfyUI as a backup. The default Image API model is
+`gemini-nano-banana-3` (Nano Banana 3). Configure a model in Settings or with
+`GEMINI_IMAGE_MODEL`. ComfyUI workflows and LoRAs apply to local generation.
+Map analysis masks and edits to supplied miniature reference art use the image
+API directly. Mesh generation still runs separately.
 
 Image API request format follows Google's documentation:
 https://ai.google.dev/gemini-api/docs/generate-content/image-generation
