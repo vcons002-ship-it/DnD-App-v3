@@ -250,6 +250,10 @@ test('appearance crafting creates a playable hero and exposes only their own job
   const crafting=page.locator('.hero-token-crafting');await crafting.getByRole('button',{name:'Cancel crafting',exact:true}).click();
   await expect(crafting.getByRole('status')).toContainText('Craft cancelled');
   expect((await f.socket.timeout(5000).emitWithAck('character:tokenCraftStatus',{characterId:c.id})).job.state).toBe('cancelled');
+  const duplicate=await f.socket.timeout(5000).emitWithAck('character:craftToken',{
+    characterId:c.id,appearance:c.appearance,expectedJobId:null,
+  });
+  expect(duplicate.ok).toBe(true);expect(duplicate.job.id).toBe(ownJob.job.id);expect(duplicate.job.state).toBe('cancelled');
   await crafting.getByRole('button',{name:/^Craft (a new token|token & miniature)$/}).click();
   await expect(crafting.getByRole('status')).toContainText('Crafting in progress');
   const recraft=await f.socket.timeout(5000).emitWithAck('character:tokenCraftStatus',{characterId:c.id});

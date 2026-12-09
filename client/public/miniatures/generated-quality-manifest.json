@@ -22,10 +22,11 @@
       "id": "bandit",
       "baseSha256": "f80b0aef3b0b8136c2d68a6beb19eaaa6f9edd36923faec30eb143797d1c9938",
       "highDetail": {
-        "url": "/miniatures/generated-high-bandit-283e7c3ef456.glb",
-        "bytes": 5393132,
-        "triangles": 120764,
-        "sha256": "283e7c3ef4565ef01e7abff04b9828b615c30998caf2c4a8cb518da56b4866ef"
+        "url": "/miniatures/generated-high-bandit-9925d232298e.glb",
+        "bytes": 4367972,
+        "triangles": 40764,
+        "sha256": "9925d232298e03b3bc19497d4e8cfffe130d808e1014f5f9dcb46cdf0dd0e1d3",
+        "minPixels": 263
       }
     },
     {

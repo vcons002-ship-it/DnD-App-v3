@@ -371,7 +371,15 @@ export function createApiRouter(io: IOServer): Router {
     if (!creature) return res.status(404).json({ error: 'Creature not found.' });
     if (req.body.newModel !== undefined && typeof req.body.newModel !== 'boolean') return res.status(400).json({ error: 'Invalid new model option.' });
     if (req.body.notes !== undefined && (typeof req.body.notes !== 'string' || req.body.notes.length > 600)) return res.status(400).json({ error: 'Appearance notes must be at most 600 characters.' });
-    const job = assetQueue().enqueue(creature, { newModel: req.body.newModel === true, notes: req.body.notes });
+    const queue = assetQueue();
+    if (req.body.newModel) {
+      const previous = queue.snapshot().jobs.filter(job => job.sourceMonsterId === creature.id).at(-1);
+      if ((req.body.expectedJobId ?? null) !== (previous?.id ?? null)) {
+        if (previous) return res.json({ job: previous });
+        return res.status(409).json({ error: 'Refresh token crafting before starting a new job.' });
+      }
+    }
+    const job = queue.enqueue(creature, { newModel: req.body.newModel === true, notes: req.body.notes });
     if (req.body.newModel && !job) return res.status(409).json({ error: 'Cannot queue this creature. The queue may be full.' });
     res.json({ job: job ?? null });
   });
@@ -392,8 +400,9 @@ export function createApiRouter(io: IOServer): Router {
     }else if(req.body?.action==='regenerate'){
       if(req.body.notes!==undefined&&(typeof req.body.notes!=='string'||req.body.notes.length>600))return res.status(400).json({error:'Appearance notes must be at most 600 characters.'});
       if(req.body.view!==undefined&&!['front','back','left','right'].includes(req.body.view))return res.status(400).json({error:'Choose a reference view.'});
+      if(!Number.isSafeInteger(req.body.expectedRevision)||req.body.expectedRevision<1)return res.status(400).json({error:'Refresh token crafting before regenerating source art.'});
       const brief=req.body.notes?.trim()?`${job.artBrief??''}\nRevised appearance: ${req.body.notes.trim()}`:undefined;
-      if(!queue.regenerateArt(job.id,brief,true,undefined,{view:req.body.view}))return res.status(409).json({error:'Wait for source art before regenerating.'});
+      if(!queue.regenerateArt(job.id,brief,true,undefined,{view:req.body.view,expectedRevision:req.body.expectedRevision}))return res.status(409).json({error:'The crafting job changed. Review its current status before regenerating.'});
     }else return res.status(400).json({error:'Choose approve or regenerate.'});
     res.json({job:queue.snapshot().jobs.find(j=>j.id===job.id)});
   });
@@ -601,9 +610,8 @@ export function createApiRouter(io: IOServer): Router {
     });
   });
 
-  // ---- Local ComfyUI image generation (token art, maps, decals) ----
-  // Status + installed checkpoints, so the UI shows the generate controls only
-  // when a local ComfyUI is actually reachable.
+  // ---- Image generation (token art, maps, decals) ----
+  // Report cloud availability alongside the local ComfyUI status and checkpoints.
   router.get('/comfy/status', async (_req, res) => {
     const reachable = await refreshComfy();
     const autoStartable = !reachable && canAutoStartComfy();
@@ -621,10 +629,10 @@ export function createApiRouter(io: IOServer): Router {
 
   // Generate one image from a prompt and return its saved /uploads path. `kind`
   // picks sensible dimensions (token/decal square, map landscape); width/height
-  // override it. 503 when ComfyUI is unreachable / generation failed.
+  // override it. 503 when neither provider can generate an image.
   router.post('/comfy/generate', async (req, res) => {
     // Player-usable (token art), so not DM-gated — but rate-limited so a loop
-    // can't hammer generation. Failed local requests may use the configured API.
+    // can't hammer generation. ComfyUI backs up the configured Gemini API.
     if (rateLimited(req, res, 'comfy', 12, 60_000)) return;
     const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt : '';
     if (!prompt.trim()) return res.status(400).json({ error: 'prompt required' });

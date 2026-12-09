@@ -5,28 +5,43 @@ import { MONSTER_MODEL_TYPES } from '../../../shared/monsterAppearance.js';
 import { assetJobPending, creatureArtBrief, heroArtBrief, productionFamily, validMiniatureDetail, type AssetCreature, type AssetJob, type ProducedMiniature, type SourceArt, type SourceArtView } from '../../../shared/assetProduction.js';
 import type { Character } from '../../../shared/types.js';
 
-type State = { paused: boolean; jobs: AssetJob[]; models: ProducedMiniature[] };
-type Producer = (job: AssetJob, progress: (stage: string) => void, referenceArt: (url:string)=>void,signal?:AbortSignal) => Promise<ProducedMiniature>;
+type Snapshot = { paused: boolean; jobs: AssetJob[]; models: ProducedMiniature[] };
+type State = Snapshot & { activeSourceArt?: string[]; localSourceArt?: string[] };
+type Producer = (job: AssetJob, progress: (stage: string) => void, referenceArt: (url:string)=>void,signal?:AbortSignal,localBackup?:boolean) => Promise<ProducedMiniature>;
+type ParallelSourceArt = {
+  enabled: () => boolean;
+  produce: (job: AssetJob, progress: (stage: string) => void, signal: AbortSignal) => Promise<SourceArt>;
+};
+const SOURCE_ART_CONCURRENCY = 3;
+const craftOwner = (job: AssetJob) => job.sourceCharacterId ? `hero:${job.sourceCharacterId}` :
+  job.sourceMonsterId ? `monster:${job.sourceMonsterId}` : undefined;
 
 /** Durable, deduplicated queue. No timers or GPU jobs run until explicitly started. */
 export class AssetQueue {
   private state: State;
-  private active = false;
   private started = false;
-  private current?:{id:string;controller:AbortController};
+  private current = new Map<string, AbortController>();
   onCancelled:(job:AssetJob)=>void=()=>{};
   /** Called after a model is published (the public catalog changed). */
   onCatalogChange: () => void = () => {};
   onReferenceArt:(job:AssetJob,url:string)=>void=()=>{};
   onModelReady:(job:AssetJob,model:ProducedMiniature)=>void=()=>{};
   onCharacterChange:(sessionId:string)=>void=()=>{};
-  constructor(private file: string, private produce: Producer, private notice: (message: string) => void = () => {}) {
+  constructor(private file: string, private produce: Producer, private notice: (message: string) => void = () => {}, private parallelSourceArt?: ParallelSourceArt) {
     this.state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { paused: false, jobs: [], models: [] };
     for (const job of this.state.jobs) if (job.state === 'running'||job.state==='cancelling') {
-      // Do not submit a second expensive GPU job after an uncertain interruption.
-      const cancelled=job.state==='cancelling';job.state = cancelled?'cancelled':'failed'; job.stage = cancelled?'Cancelled':'Interrupted'; job.error = 'Server restarted during production. Check the 3D worker before resuming the queue.';
-      this.state.paused = true;
+      const cancelled = job.state === 'cancelling';
+      job.state = cancelled ? 'cancelled' : 'failed';
+      job.stage = cancelled ? 'Cancelled' : 'Interrupted';
+      if (this.state.activeSourceArt?.includes(job.id)) {
+        if (!cancelled) job.error = 'Server restarted during source art generation. Retry when you are ready.';
+      } else {
+        // Keep the queue paused if a previously submitted GPU job might still be running.
+        job.error = 'Server restarted during production. Check the 3D worker before resuming the queue.';
+        this.state.paused = true;
+      }
     }
+    delete this.state.activeSourceArt;
   }
   private save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
@@ -35,7 +50,10 @@ export class AssetQueue {
   }
   private announce(message: string) { try { this.notice(message); } catch { /* notices cannot break persistence */ } }
   start() { this.started = true; this.save(); void this.drain(); }
-  snapshot(): State { return structuredClone(this.state); }
+  snapshot(): Snapshot {
+    const { paused, jobs, models } = this.state;
+    return structuredClone({ paused, jobs, models });
+  }
   enqueue(creature: AssetCreature, options?: { newModel: boolean; notes?: string }): AssetJob | undefined {
     if (creature.objectKind) return;
     const previousSubject = this.state.jobs.find(j => j.family === creature.modelType)?.subjectFamily;
@@ -57,11 +75,13 @@ export class AssetQueue {
   pause(paused: boolean) { this.state.paused = paused; this.save(); if (!paused) void this.drain(); }
   enqueueCharacter(hero:Character,appearance:string,initial=false,heldWeapon?:string,requestedBy?:string):AssetJob|undefined {
     const previous=this.state.jobs.filter(j=>j.sourceCharacterId===hero.id).at(-1);
-    if(previous&&(initial||assetJobPending(previous)))return {...previous};
+    const pending = this.state.jobs.find(j => j.sourceCharacterId === hero.id && assetJobPending(j));
+    if (pending) return { ...pending };
+    if (previous && initial) return { ...previous };
     if(this.state.jobs.filter(j=>assetJobPending(j)).length>=100)return;
     const slug=hero.name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,20)||'adventurer';
     const job:AssetJob={id:randomUUID(),family:`hero-${slug}-${randomUUID().slice(0,8)}`,subjectFamily:hero.race.toLowerCase(),
-      sourceCharacterId:hero.id,sourceModelType:hero.modelType,sourceIcon:hero.icon,heightInches:hero.heightInches,heldWeapon,artBrief:heroArtBrief(hero,appearance,heldWeapon),state:'queued',stage:this.current&&this.state.jobs.find(j=>j.id===this.current!.id)?.state==='cancelling'?'Waiting for the previous worker to finish':'Waiting',attempts:0,updatedAt:new Date().toISOString(),
+      sourceCharacterId:hero.id,sourceModelType:hero.modelType,sourceIcon:hero.icon,heightInches:hero.heightInches,heldWeapon,artBrief:heroArtBrief(hero,appearance,heldWeapon),state:'queued',stage:'Waiting',attempts:0,updatedAt:new Date().toISOString(),
       ...(requestedBy?{requestedBy,requestedAt:new Date().toISOString()}:{})};
     this.state.jobs.push(job);this.save();this.announce('Character token crafting queued. The character remains playable.');void this.drain();return {...job};
   }
@@ -82,8 +102,9 @@ export class AssetQueue {
   }
   retry(id: string): boolean {
     const job = this.state.jobs.find(j => j.id === id);
-    if (!job || job.state !== 'failed') return false;
+    if (!job || job.state !== 'failed' || this.hasOtherPendingCraft(job)) return false;
     job.state = 'queued'; job.stage = 'Waiting'; delete job.error;
+    this.clearLocalSourceArt(id);
     this.save(); void this.drain(); return true;
   }
   approveArt(id:string,sha256:string):boolean {
@@ -92,15 +113,18 @@ export class AssetQueue {
     job.sourceArt.approvedAt=new Date().toISOString();job.state='queued';job.stage='Approved · waiting for 3D worker';job.updatedAt=new Date().toISOString();
     this.save();void this.drain();return true;
   }
-  regenerateArt(id:string,artBrief?:string,unlimited=false,heldWeapon?:string,options:{heightInches?:number;view?:SourceArtView;sourceIcon?:string;sourceModelType?:string}={}):boolean {
+  regenerateArt(id:string,artBrief?:string,unlimited=false,heldWeapon?:string,options:{heightInches?:number;view?:SourceArtView;sourceIcon?:string;sourceModelType?:string;expectedRevision?:number}={}):boolean {
     const job=this.state.jobs.find(j=>j.id===id);
     if(!job||!['awaiting_approval','failed','ready','cancelled'].includes(job.state))return false;
+    const previousRevision=job.referenceRevision??1;
+    if(options.expectedRevision!==undefined&&options.expectedRevision!==previousRevision)return false;
+    if(this.hasOtherPendingCraft(job))return false;
     if(options.view&&(!['front','back','left','right'].includes(options.view)||!job.sourceArt))return false;
     // Bound paid revisions as well as new hero jobs; approval/retry are free.
     if(!unlimited&&(job.referenceRevision??1)>=3)throw new Error('Three art versions have been requested. Ask the DM to regenerate another.');
-    const previousRevision=job.referenceRevision??1;
     job.referenceRevision=previousRevision+1;
     job.refreshView=options.view;job.referenceSourceRevision=options.view?previousRevision:undefined;
+    this.clearLocalSourceArt(id);
     delete job.sourceArt;delete job.error;
     if(artBrief)job.artBrief=artBrief;
     if(heldWeapon!==undefined)job.heldWeapon=heldWeapon;
@@ -113,57 +137,91 @@ export class AssetQueue {
   cancel(id:string):boolean {
     const job=this.state.jobs.find(j=>j.id===id);
     if(!job||!['queued','running','awaiting_approval','failed'].includes(job.state))return false;
-    const active=this.current?.id===id;
+    const active=this.current.get(id);
     job.state=active?'cancelling':'cancelled';job.stage=active?'Cancelling · waiting for the active worker to stop':'Cancelled';delete job.error;job.updatedAt=new Date().toISOString();
+    if (!active) this.clearLocalSourceArt(id);
     this.save();try{this.onCancelled({...job});}catch{/* Existing token remains usable. */}
-    if(active)this.current!.controller.abort();
+    active?.abort();
     this.announce('Token crafting cancelled. Existing models are kept. A submitted 3D operation may finish before the next job starts.');return true;
   }
-  private async drain() {
-    if (!this.started || this.active || this.state.paused) return;
-    this.active = true;
+  private clearLocalSourceArt(id: string) {
+    this.state.localSourceArt = this.state.localSourceArt?.filter(value => value !== id);
+  }
+  private hasOtherPendingCraft(job: AssetJob): boolean {
+    const owner = craftOwner(job);
+    return !!owner && this.state.jobs.some(other => other.id !== job.id && craftOwner(other) === owner && assetJobPending(other));
+  }
+  private drain() {
+    if (!this.started || this.state.paused) return;
+    const parallel = this.parallelSourceArt?.enabled();
+    const activeOwners = new Set(this.state.jobs.filter(job => this.current.has(job.id)).map(craftOwner));
+    const activeCloud = this.state.activeSourceArt?.length ?? 0;
+    let cloudSlots = SOURCE_ART_CONCURRENCY - activeCloud;
+    let localFree = this.current.size === activeCloud;
+    for (const job of this.state.jobs) {
+      const owner = craftOwner(job);
+      if (job.state !== 'queued' || (owner && activeOwners.has(owner))) continue;
+      const cloud = !!parallel && !job.sourceArt?.approvedAt && !this.state.localSourceArt?.includes(job.id);
+      if (cloud ? cloudSlots <= 0 : !localFree) continue;
+      if (cloud) cloudSlots--;
+      else localFree = false;
+      if (owner) activeOwners.add(owner);
+      void this.run(job, cloud);
+    }
+  }
+  private async run(job: AssetJob, cloud: boolean) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const localBackup = !cloud && !!this.state.localSourceArt?.includes(job.id);
+    this.current.set(job.id, controller);
+    if (cloud) (this.state.activeSourceArt ??= []).push(job.id);
+    job.state = 'running'; job.attempts++; job.updatedAt = new Date().toISOString(); this.save();
+    const progress = (stage: string) => {
+      if (signal.aborted) return;
+      job.stage = stage; job.updatedAt = new Date().toISOString(); this.save();
+      this.announce(`3D ${job.family}: ${stage}.`);
+    };
     try {
-      while (!this.state.paused) {
-        const job = this.state.jobs.find(j => j.state === 'queued');
-        if (!job) break;
-        job.state = 'running'; job.attempts++; job.updatedAt = new Date().toISOString(); this.save();
-        const controller=new AbortController();this.current={id:job.id,controller};
-        try {
-          const model = await this.produce({ ...job }, stage => {
-            if(controller.signal.aborted)return;
-            job.stage = stage; job.updatedAt = new Date().toISOString(); this.save();
-            this.announce(`3D ${job.family}: ${stage}.`);
-          },url=>{
-            if(controller.signal.aborted)return;
-            if(!url.startsWith('/uploads/miniatures/'))return;
-            job.tokenIcon=url;this.save();
-            try{this.onReferenceArt({...job},url);}catch{/* recovered on restart */}
-          },controller.signal);
-          controller.signal.throwIfAborted();
-          if (model.id !== job.family || !model.url.startsWith('/uploads/miniatures/') || !(model.bytes > 0) || !(model.triangles > 0)) throw Error('Model publication validation failed.');
-          for(const detail of [model.highDetail,model.balancedDetail])if(detail&&!validMiniatureDetail(detail,model.triangles))throw Error('Model detail publication validation failed.');
-          this.state.models = [...this.state.models.filter(m => m.id !== model.id), model];
-          job.state = 'ready'; job.stage = 'Ready'; delete job.error;
-          try{this.onModelReady({...job},model);}catch{/* recovered on restart */}
-          try { this.onCatalogChange(); } catch { /* a listener cannot break the queue */ }
-          this.announce(`3D ${job.family}: ready. Matching tokens will load the model automatically.`);
-        } catch (error) {
-          if(controller.signal.aborted){job.state='cancelled';job.stage='Cancelled';delete job.error;if(error instanceof ProductionError&&error.pauseQueue){this.state.paused=true;job.error='The worker did not confirm completion. Check it before resuming the queue.';}job.updatedAt=new Date().toISOString();this.save();continue;}
-          if(error instanceof SourceArtApprovalRequired){
-            job.sourceArt=error.art;job.state='awaiting_approval';job.stage='Review the four views before creating the 3D model';delete job.error;
-            job.updatedAt=new Date().toISOString();this.save();
-            this.announce('Source art ready. Review all four views and approve to start 3D generation.');
-            continue;
-          }
-          job.state = 'failed'; job.stage = 'Needs attention';
-          // Producers emit only deliberately safe messages (logs retain raw tool output).
-          job.error = error instanceof ProductionError ? error.message : 'Production failed. Check the worker log, then retry from token info.';
-          if (error instanceof ProductionError && error.pauseQueue) this.state.paused = true;
-          this.announce(`3D ${job.family}: ${job.error} The 2D token is unchanged.`);
-        }finally{if(this.current?.id===job.id)this.current=undefined;}
-        job.updatedAt = new Date().toISOString(); this.save();
+      if (cloud) throw new SourceArtApprovalRequired(await this.parallelSourceArt!.produce({ ...job }, progress, signal));
+      const model = await this.produce({ ...job }, progress, url => {
+        if (signal.aborted || !url.startsWith('/uploads/miniatures/')) return;
+        job.tokenIcon = url; this.save();
+        try { this.onReferenceArt({ ...job }, url); } catch { /* recovered on restart */ }
+      }, signal, localBackup);
+      signal.throwIfAborted();
+      if (model.id !== job.family || !model.url.startsWith('/uploads/miniatures/') || !(model.bytes > 0) || !(model.triangles > 0)) throw Error('Model publication validation failed.');
+      for (const detail of [model.highDetail, model.balancedDetail]) {
+        if (detail && !validMiniatureDetail(detail, model.triangles)) throw Error('Model detail publication validation failed.');
       }
-    } finally { this.active = false; }
+      this.state.models = [...this.state.models.filter(m => m.id !== model.id), model];
+      job.state = 'ready'; job.stage = 'Ready'; delete job.error;
+      try { this.onModelReady({ ...job }, model); } catch { /* recovered on restart */ }
+      try { this.onCatalogChange(); } catch { /* a listener cannot break the queue */ }
+      this.announce(`3D ${job.family}: ready. Matching tokens will load the model automatically.`);
+    } catch (error) {
+      if (error instanceof ProductionError && error.pauseQueue) this.state.paused = true;
+      if (signal.aborted) {
+        job.state = 'cancelled'; job.stage = 'Cancelled'; delete job.error;
+        if (error instanceof ProductionError && error.pauseQueue) job.error = 'The worker did not confirm completion. Check it before resuming the queue.';
+      } else if (error instanceof SourceArtApprovalRequired) {
+        job.sourceArt = error.art; job.state = 'awaiting_approval';
+        job.stage = 'Review the four views before creating the 3D model'; delete job.error;
+        this.announce('Source art ready. Review all four views and approve to start 3D generation.');
+      } else if (cloud && error instanceof LocalSourceArtRequired) {
+        (this.state.localSourceArt ??= []).push(job.id);
+        job.state = 'queued'; job.stage = 'Waiting for the local image worker';
+      } else {
+        job.state = 'failed'; job.stage = 'Needs attention';
+        job.error = error instanceof ProductionError ? error.message : 'Production failed. Check the worker log, then retry from token info.';
+        this.announce(`3D ${job.family}: ${job.error} The 2D token is unchanged.`);
+      }
+    } finally {
+      if (cloud) this.state.activeSourceArt = this.state.activeSourceArt?.filter(id => id !== job.id);
+      else if (localBackup) this.clearLocalSourceArt(job.id);
+      this.current.delete(job.id);
+      job.updatedAt = new Date().toISOString(); this.save();
+      queueMicrotask(() => this.drain());
+    }
   }
 }
 export class ProductionError extends Error {
@@ -173,3 +231,5 @@ export class ProductionError extends Error {
 export class SourceArtApprovalRequired extends Error {
   constructor(readonly art:SourceArt){super('Source art approval required.');}
 }
+/** The cloud request ended and its backup may use the serial local worker. */
+export class LocalSourceArtRequired extends Error {}

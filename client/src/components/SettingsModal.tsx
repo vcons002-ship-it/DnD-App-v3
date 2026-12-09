@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { DEFAULT_GEMINI_IMAGE_MODEL } from '../../../shared/geminiModels';
 import { apiFetch } from '../lib/api';
 import { SoundSettings } from './SoundSettings';
 import { BuildVersionNote } from './ToolbarPerfStats';
@@ -369,8 +370,8 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
 
         <label className="settings-field">
           Image API model
-          <input value={imageModel} onChange={e=>setImageModel(e.target.value)} placeholder="gemini-3-pro-image" />
-          <span className="muted">Used for API-first art and when ComfyUI fails. Uses the Gemini key above; local workflows and LoRAs are not reproduced by the API.</span>
+          <input value={imageModel} onChange={e=>setImageModel(e.target.value)} placeholder={DEFAULT_GEMINI_IMAGE_MODEL} />
+          <span className="muted">Uses the Gemini key above to generate art and analyze maps. ComfyUI can generate art as a fallback using local workflows and LoRAs.</span>
         </label>
 
         <h4>Rules assistant (local — Ollama)</h4>
@@ -434,7 +435,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           )}
         </label>
 
-        <h4>Image generation (local — ComfyUI)</h4>
+        <h4>Local image generation fallback (ComfyUI)</h4>
         <p className="muted" style={{ marginTop: 0 }}>
           Point this at a running{' '}
           <a href="https://github.com/comfyanonymous/ComfyUI" target="_blank" rel="noreferrer">

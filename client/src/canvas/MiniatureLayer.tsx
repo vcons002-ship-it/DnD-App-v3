@@ -1475,21 +1475,22 @@ function createEngine(host: HTMLDivElement, initial: Props, report: (ids: string
       if(onScreen)onScreenIds.push(token.id);
       const quality=next.graphics?.modelQuality??'high';
       const pair=miniatureLodPair(quality),near=miniatureForLod(token.definition,pair.near,quality);
+      const far=miniatureForLod(token.definition,pair.far,quality);
+      const minimumPixels=pair.near==='high'?near.highDetail?.minPixels:pair.near==='balanced'?near.balancedDetail?.minPixels:undefined;
       const hasNear=wantedModels.get(token.id)?.url===near.url||preparedInstances.get(token.id)?.url===near.url||instance?.url===near.url||loading.get(token.id)===near.url||lodLevels.get(token.id)===pair.near;
-      const highZoom=Number.isFinite(diameter)&&diameter>=pair.pixels*.55;
-      const effectiveOnScreen=onScreen||(highZoom&&hasNear);
-      const desired=miniatureLodForPixels(diameter,quality,lodLevels.get(token.id),effectiveOnScreen);
-      const decision=lodTransitions.resolve(token.id,desired,instance?.url===near.url?pair.near:pair.far,effectiveOnScreen,performance.now(),pair.far);
+      const wantsPrefetch=miniatureLodShouldPrepare(diameter,quality,true,minimumPixels);
+      const effectiveOnScreen=onScreen||(minimumPixels===undefined&&wantsPrefetch&&hasNear);
+      const desired=near.url===far.url?pair.far:miniatureLodForPixels(diameter,quality,lodLevels.get(token.id),effectiveOnScreen,minimumPixels);
+      const decision=lodTransitions.resolve(token.id,desired,near.url!==far.url&&instance?.url===near.url?pair.near:pair.far,effectiveOnScreen,performance.now(),pair.far);
 
 
       const level=decision.level;pending||=decision.pending;
       levels.set(token.id,level);
-      const definition=miniatureForLod(token.definition,level,quality);
-      // Keep the same two ready bodies while this figure remains on-screen.
-      // Reversing a zoom reuses their buffers/materials instead of decoding and
-      // rebuilding them again. Leaving the viewport releases the dense tier.
-      const reuse=onScreen&&hasNear;
-      wanted.set(token.id,miniatureLodShouldPrepare(diameter,quality,onScreen)||reuse?near:definition);
+      const definition=level===pair.near?near:far;
+      // Measured upgrades stay eligible only near their pixel threshold.
+      // Preserve the wider reuse window for legacy catalog entries.
+      const keepNear=onScreen&&(wantsPrefetch||(minimumPixels===undefined&&hasNear));
+      wanted.set(token.id,near.url!==far.url&&keepNear?near:definition);
       return {...token,definition};
     });
     return {tokens,wanted,levels,onScreenIds,pending,key:JSON.stringify(tokens.map(t=>[t.id,t.definition.url,wanted.get(t.id)!.url]))};

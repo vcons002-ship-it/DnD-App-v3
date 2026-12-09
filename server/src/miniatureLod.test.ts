@@ -40,4 +40,16 @@ describe('two-tier miniature detail',()=>{
     expect(miniatureLodForPixels(500,'low','high')).toBe('low');
     expect(miniatureLodForPixels(NaN,'balanced')).toBe('low');
   });
+  it('uses a measured CSS-pixel threshold for both preparation and display',()=>{
+    const minimumPixels=263;
+    expect(miniatureLodShouldPrepare(262,'high',true,minimumPixels)).toBe(false);
+    expect(miniatureLodShouldPrepare(263,'high',true,minimumPixels)).toBe(true);
+    expect(miniatureLodShouldPrepare(400,'high',false,minimumPixels)).toBe(false);
+    expect(miniatureLodForPixels(220,'high',undefined,true,minimumPixels)).toBe('balanced');
+    expect(miniatureLodForPixels(302,'high','balanced',true,minimumPixels)).toBe('balanced');
+    expect(miniatureLodForPixels(303,'high','balanced',true,minimumPixels)).toBe('high');
+    expect(miniatureLodForPixels(224,'high','high',true,minimumPixels)).toBe('high');
+    expect(miniatureLodForPixels(223,'high','high',true,minimumPixels)).toBe('balanced');
+    expect(miniatureLodForPixels(800,'high','high',false,minimumPixels)).toBe('balanced');
+  });
 });

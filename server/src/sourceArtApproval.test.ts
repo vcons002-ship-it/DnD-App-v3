@@ -5,14 +5,17 @@ import sharp from 'sharp';
 import {spawn} from 'node:child_process';
 import {config} from './config.js';
 import {AssetQueue,SourceArtApprovalRequired} from './assets/queue.js';
-import {produceAsset} from './assets/production.js';
+import {assetQueue,produceAsset} from './assets/production.js';
 import {referenceArtPrompt,productionTargetHeight} from './assets/referencePrompt.js';
-import {generateImageWithBackup,generateApiImage} from './ai/imageGateway.js';
+import {generateImageWithBackup,generateApiImage,generateLocalImage} from './ai/imageGateway.js';
 import {createSession,createCharacter,getCharacter} from './sessions.js';
 import {craftHeroToken,wireCharacterAssets} from './assets/heroTokens.js';
 import type {AssetJob,ProducedMiniature,SourceArt} from '../../shared/assetProduction.js';
 
-vi.mock('./ai/imageGateway.js',()=>({generateImageWithBackup:vi.fn(),generateApiImage:vi.fn()}));
+vi.mock('./ai/imageGateway.js',async importOriginal=>({
+  ...await importOriginal<typeof import('./ai/imageGateway.js')>(),
+  generateImageWithBackup:vi.fn(),generateApiImage:vi.fn(),generateLocalImage:vi.fn(),
+}));
 // Approval/worker-routing contracts must not require Python or Blender on CI.
 // GPU finishing itself is covered by the explicit real-tools contract smoke.
 vi.mock('node:child_process',async importOriginal=>{
@@ -74,6 +77,9 @@ it('regeneration invalidates approval, uses revised equipment, has bounded playe
   expect(q.snapshot().jobs[0]).toMatchObject({referenceRevision:2,artBrief:'New description',heldWeapon:'Unarmed'});
   expect(q.snapshot().jobs[0].sourceArt).toBeUndefined();expect(q.approveArt(job.id,art.sha256)).toBe(false);
   await vi.waitFor(()=>expect(q.snapshot().jobs[0].state).toBe('awaiting_approval'));
+  expect(q.regenerateArt(job.id,'Repeated click',false,'Unarmed',{expectedRevision:1})).toBe(false);
+  expect(q.snapshot().jobs[0].referenceRevision).toBe(2);
+  expect(producer).toHaveBeenCalledTimes(2);
   expect(q.regenerateArt(job.id)).toBe(true);
   await vi.waitFor(()=>expect(q.snapshot().jobs[0].state).toBe('awaiting_approval'));
   expect(()=>q.regenerateArt(job.id)).toThrow('Three art versions');
@@ -127,6 +133,51 @@ it('refreshes only the requested image with reference guidance and requires a ne
   expect(vi.mocked(generateApiImage).mock.calls[0][2]?.[0].data.length).toBeGreaterThan(0);
 });
 
+it('starts three Nano Banana sheets in production, each with four views from one request', async () => {
+  const queue = assetQueue();
+  const model = config.geminiImageModel, key = config.geminiApiKey;
+  config.geminiImageModel = 'gemini-nano-banana-3';
+  config.geminiApiKey = 'fixture';
+  const pending: Array<(result: { path: string }) => void> = [];
+  vi.mocked(generateApiImage).mockImplementation(() => new Promise(resolve => pending.push(resolve)));
+  const input = 'parallel-sheet.png';
+  await fs.mkdir(config.uploadsDir, { recursive: true });
+  await sharp({ create: { width: 2048, height: 2048, channels: 4, background: '#aa8855ff' } })
+    .png().toFile(path.join(config.uploadsDir, input));
+  try {
+    queue.start();
+    const jobs = ['Cloud test first', 'Cloud test second', 'Cloud test third', 'Cloud test fourth'].map(name => queue.enqueue({ name })!);
+    await vi.waitFor(() => expect(pending).toHaveLength(3));
+    expect(queue.snapshot().jobs.find(job => job.id === jobs[3].id)?.state).toBe('queued');
+    const result = { path: `/uploads/${input}` };
+    pending[0](result);
+    await vi.waitFor(() => expect(pending).toHaveLength(4));
+    for (const finish of pending.slice(1)) finish(result);
+    await vi.waitFor(() => {
+      const complete = queue.snapshot().jobs.filter(job => jobs.some(item => item.id === job.id));
+      expect(complete.every(job => job.state === 'awaiting_approval' && job.sourceArt?.views.length === 4)).toBe(true);
+    });
+    expect(generateApiImage).toHaveBeenCalledTimes(4);
+    expect(vi.mocked(generateApiImage).mock.calls.every(([, opts, refs]) =>
+      opts?.transparentBackground && opts.width === 2048 && refs?.length === 0)).toBe(true);
+    expect(generateImageWithBackup).not.toHaveBeenCalled();
+    expect(spawn).not.toHaveBeenCalled();
+  } finally {
+    queue.pause(true);
+    config.geminiImageModel = model;
+    config.geminiApiKey = key;
+  }
+});
+
+it('holds the local queue when the image backup cannot confirm that submitted work ended', async () => {
+  const job: AssetJob = { id: path.basename(directory), family: 'local-fallback', state: 'running', stage: '', attempts: 1, updatedAt: '' };
+  vi.mocked(generateLocalImage).mockResolvedValue({ error: 'history timed out', completionUnconfirmed: true });
+  await expect(produceAsset(job, vi.fn(), undefined, undefined, true))
+    .rejects.toMatchObject({ pauseQueue: true, message: expect.stringContaining('ComfyUI') });
+  expect(generateApiImage).not.toHaveBeenCalled();
+  expect(spawn).not.toHaveBeenCalled();
+});
+
 it('keeps a finished model while refreshing one of its saved views, then requires approval again',async()=>{
   const producer=vi.fn(async(job:AssetJob)=>{if(!job.sourceArt?.approvedAt)throw new SourceArtApprovalRequired({...art,sha256:String(job.referenceRevision??1).repeat(64)});return model(job.family);});
   const q=new AssetQueue(path.join(directory,'queue.json'),producer);q.start();const job=q.enqueue({name:'New beast'})!;
@@ -155,4 +206,26 @@ it('cancels active work without late publication and serializes a re-craft behin
   expect(q.snapshot().jobs[0].state).toBe('cancelled');expect(q.snapshot().models).toHaveLength(0);
   finish(model(next.family));await vi.waitFor(()=>expect(q.snapshot().jobs[1].state).toBe('ready'));
   expect(getCharacter(c.id)?.modelType).toBe(next.family);expect(q.snapshot().models).toHaveLength(1);
+});
+
+it('coalesces repeated starts for a token while its cancelled cloud request retires',async()=>{
+  const calls = new Map<string, (result: SourceArt) => void>();
+  const cloud = vi.fn((job: AssetJob) => new Promise<SourceArt>(resolve => calls.set(job.id, resolve)));
+  const q = new AssetQueue(path.join(directory, 'queue.json'), vi.fn(), undefined, { enabled: () => true, produce: cloud });
+  const a = { id: 'first', name: 'First test creature' };
+  const b = { id: 'second', name: 'Second test creature' };
+  q.start();
+  const first = q.enqueue(a, { newModel: true })!;
+  expect(q.enqueue(a, { newModel: true })?.id).toBe(first.id);
+  expect(q.cancel(first.id)).toBe(true);
+  const replacement = q.enqueue(a, { newModel: true })!;
+  expect(q.enqueue(a, { newModel: true })?.id).toBe(replacement.id);
+  const independent = q.enqueue(b, { newModel: true })!;
+  expect(cloud.mock.calls.map(([job]) => job.id)).toEqual([first.id, independent.id]);
+  calls.get(first.id)!(art);
+  await vi.waitFor(() => expect(calls.has(replacement.id)).toBe(true));
+  expect(q.regenerateArt(first.id, undefined, true, undefined, { expectedRevision: 1 })).toBe(false);
+  calls.get(replacement.id)!(art);
+  calls.get(independent.id)!(art);
+  await vi.waitFor(() => expect(q.snapshot().jobs.map(job => job.state)).toEqual(['cancelled', 'awaiting_approval', 'awaiting_approval']));
 });

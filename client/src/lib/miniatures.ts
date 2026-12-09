@@ -40,7 +40,7 @@ const battlefieldModels=new Map(battlefieldManifest.models.map(m=>[m.id,{...MINI
 /** Character variants share the original bases, FX and art. Other families stay
  * on their existing, already reduced geometry. */
 export function miniatureForLod(model:MiniatureDefinition,level:MiniatureLod,quality?:MiniatureLodBudget):MiniatureDefinition{
-  if(model.highDetail){
+  if(model.highDetail||model.balancedDetail){
     // Only two files per mode: the coarse model and that mode's close-up.
     // Creatures have High only; generated heroes also retain a Balanced tier.
     const baseUrl=model.coarseUrl??model.url;
@@ -88,7 +88,8 @@ export async function refreshMiniatureCatalog() {
       const {highDetail,balancedDetail,...base}=model;
       const safe=(detail:MiniatureDetailAsset|undefined)=>detail&&validMiniatureDetail(detail,model.triangles)?detail:undefined;
       const safeHigh=safe(highDetail),safeBalanced=safe(balancedDetail);
-      generated[model.id]=withReviewedHigh({...base,...(safeHigh?{highDetail:safeHigh,...(safeBalanced?{balancedDetail:safeBalanced}:{})}:{})});
+      generated[model.id]=withReviewedHigh({...base,...(safeHigh?{highDetail:safeHigh}:{}),
+        ...(safeBalanced&&(safeHigh||safeBalanced.minPixels!==undefined)?{balancedDetail:safeBalanced}:{})});
     }
     revision++; listeners.forEach(listener => listener());
   } catch { /* Keep the last usable catalog during network interruptions. */ }

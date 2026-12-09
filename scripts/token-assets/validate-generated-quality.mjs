@@ -16,6 +16,7 @@ for(const model of manifest.models){
   assert(model.highDetail);
   for(const detail of [model.highDetail,model.balancedDetail].filter(Boolean)){
     assert.match(detail.url,/^\/miniatures\/generated-(high|balanced)-[a-z0-9-]+\.glb$/);
+    if(detail.minPixels!==undefined)assert(Number.isSafeInteger(detail.minPixels)&&detail.minPixels>=1&&detail.minPixels<=10000);
     const bytes=await fs.readFile(path.join(directory,path.basename(detail.url)));
     assert.equal(bytes.length,detail.bytes);assert(bytes.length<=12*1024*1024);
     assert.equal(createHash('sha256').update(bytes).digest('hex'),detail.sha256);

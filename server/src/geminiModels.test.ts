@@ -27,6 +27,7 @@ it('upgrades old defaults to gemini-4-hydrogen and prefers Hydrogen in catalog d
   expect(upgradeLegacyGeminiModel('gemini-3.1-pro-preview')).toBe(DEFAULT_GEMINI_MODEL);
   expect(upgradeLegacyGeminiModel('gemini-3.8-flash')).toBe(DEFAULT_GEMINI_MODEL);
   expect(upgradeLegacyGeminiModel('gemini-3.1-flash-image', true)).toBe(DEFAULT_GEMINI_IMAGE_MODEL);
+  expect(upgradeLegacyGeminiModel('gemini-3-pro-image', true)).toBe('gemini-nano-banana-3');
   expect(upgradeLegacyGeminiModel('custom-model')).toBe('custom-model');
 
   expect(
@@ -102,7 +103,7 @@ it('sends reference images at the correct aspect and saves final output rather t
     const ref = { mimeType: 'image/png', data: 'reference-base64' };
     const result = await generateApiImage('yellow walls', { width: 2048, height: 1639 }, [ref]);
     const [url, init] = vi.mocked(apiRequest).mock.calls[0];
-    expect(url).toContain('gemini-3-pro-image:generateContent');
+    expect(url).toContain('gemini-nano-banana-3:generateContent');
     const body = JSON.parse(String(init.body));
     expect(body.contents[0].parts[1]).toEqual({ inlineData: ref });
     expect(body.generationConfig.imageConfig).toEqual({ aspectRatio: '5:4', imageSize: '2K' });
