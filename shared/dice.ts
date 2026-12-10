@@ -127,6 +127,17 @@ export function isValidDiceExpression(expr:string):boolean {
   try { return rollOnce(expr)!==null; } finally { faces=previous; }
 }
 
+/** Expected value of a plain dice expression, without consuming a roll. */
+export function averageDice(expr: string): number | null {
+  if (!isValidDiceExpression(expr)) return null;
+  let average = 0;
+  for (const [, dieSign, count, sides, flatSign, flat] of expr.replace(/\s+/g, '').matchAll(TERM)) {
+    average += sides ? (dieSign === '-' ? -1 : 1) * Number(count || 1) * (Number(sides) + 1) / 2 :
+      (flatSign === '-' ? -1 : 1) * Number(flat);
+  }
+  return Number.isFinite(average) ? average : null;
+}
+
 /** Parse a chat "/roll 2d6+3 [adv|dis]" (or "/r …") command. Returns null when
  *  the text isn't a roll command at all; the expression itself may still fail
  *  `rollDice` validation (callers surface that as an invalid-dice notice). */

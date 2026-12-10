@@ -1,6 +1,8 @@
 import { test, expect, request as pwRequest } from './helpers/test';
 import { DM_SECRET, PORT } from './playwright.config';
 import { WORKSHOP_MODELS } from '../shared/workshopModels';
+import { io } from 'socket.io-client';
+import type { StateSnapshot } from '../shared/types';
 
 const BASE = `http://localhost:${PORT}`;
 
@@ -100,6 +102,8 @@ test('DM-gated REST routes enforce the secret', async () => {
     data: { name: 'Hax', maxHp: 1 },
   });
   expect(post.status()).toBe(403);
+  const plans = await api.get(`${BASE}/api/sessions/unknown/battle-plans`);
+  expect(plans.status()).toBe(403);
 
   // H1: the DM's AI creature lookup is DM-gated; the client used to send NO secret
   // so it always 403'd. With the secret it passes AUTH (the AI backend may be
@@ -169,6 +173,142 @@ test('the DM can browse the bundled workshop collection and add a prop', async (
   await page.getByRole('button', { name: /Ironbound Chest/ }).click();
   await page.getByRole('button', { name: /Add to this session/ }).click();
   await expect(page.getByRole('button', { name: /Ironbound Chest.*Map object/i })).toBeVisible();
+});
+
+test('the DM can plan a battle on a phone, compare ally support, and reopen a saved battle', async ({ page }) => {
+  const code = await makeSession();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/dm?code=${code}`);
+  await page.fill('input[type=password]', DM_SECRET);
+  await page.getByRole('button', { name: 'Rejoin as DM' }).click();
+  const open = async () => {
+    await page.getByRole('button', { name: 'Campaign menu' }).click();
+    await page.getByRole('button', { name: 'Battle planner' }).click();
+  };
+  await open();
+
+  const planner = page.getByRole('dialog', { name: 'Battle planner' });
+  const estimate = planner.getByRole('region', { name: 'Difficulty estimate' });
+  const score = estimate.locator('.battle-score');
+  await planner.getByLabel('Battle name').fill('Bridge ambush');
+  await planner.getByLabel('Search creatures').fill('Grick');
+  await planner.getByRole('button', { name: 'Add Grick as enemy (Saved library)', exact: true }).click();
+  await planner.getByLabel('Enemy 1 count').fill('2');
+  await expect(score).toContainText('900');
+  await expect(score.locator('div').filter({ hasText: 'Party alone' }).locator('strong')).toHaveText('Above High');
+  const advice = planner.getByRole('region', { name: 'AI battle assist' });
+  await advice.getByLabel('Adjust').selectOption('cr');
+  await advice.getByRole('button', { name: 'Suggest changes' }).click();
+  await expect(advice.getByRole('heading', { name: /Lower .* Grick from CR 2/ }).first()).toBeVisible();
+  await expect(advice.getByText(/Per creature.*HP/).first()).toBeVisible();
+  await expect(advice.getByRole('button', { name: 'Apply to draft' }).first()).toBeVisible();
+  await advice.getByRole('button', { name: 'Apply to draft' }).first().click();
+  await expect(planner.getByText(/Scaled from CR 2/).first()).toBeVisible();
+  await expect(score.locator('div').filter({ hasText: 'Party alone' }).locator('strong')).not.toHaveText('Above High');
+  // Build the original two-Grick encounter with support for the save/reload check.
+  await planner.getByRole('button', { name: 'Remove enemy 1' }).click();
+  while (await planner.getByRole('button', { name: 'Remove enemy 1' }).count()) {
+    await planner.getByRole('button', { name: 'Remove enemy 1' }).click();
+  }
+  await planner.getByRole('button', { name: 'Add Grick as enemy (Saved library)', exact: true }).click();
+  await planner.getByLabel('Enemy 1 count').fill('2');
+  await planner.getByRole('button', { name: 'Add custom ally' }).click();
+  await planner.getByLabel('Ally 1 name').fill('Guard captain');
+  await planner.getByLabel('Ally 1 effective level').selectOption('5');
+  await expect(score.locator('div').filter({ hasText: 'With allies' }).locator('strong')).toHaveText('Moderate');
+  expect(await planner.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth + 1)).toBe(true);
+  await planner.getByLabel('DM notes').fill('The captain arrives from the north.');
+  await planner.getByRole('button', { name: 'Save battle', exact: true }).click();
+  await expect(planner.getByText('Battle saved.')).toBeVisible();
+  await planner.getByRole('button', { name: 'Close', exact: true }).click();
+
+  // Reopen on desktop to verify the same saved plan works in both layouts.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const campaign = page.getByLabel('Campaign menu', { exact: true });
+  const plannerButton = page.getByRole('button', { name: 'Battle planner' });
+  if (!await plannerButton.isVisible()) await campaign.click();
+  await plannerButton.click();
+  await planner.getByLabel('Saved battles').selectOption({ label: 'Bridge ambush' });
+  await expect(planner.getByLabel('Enemy 1 count')).toHaveValue('2');
+  await expect(planner.getByLabel('Ally 1 effective level')).toHaveValue('5');
+  await expect(planner.getByLabel('DM notes')).toHaveValue('The captain arrives from the north.');
+  const noOverflow = await planner.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth + 1);
+  expect(noOverflow).toBe(true);
+});
+
+test('the DM can prepare a battle creature and place only the missing tokens', async ({ page, request }) => {
+  const code = await makeSession();
+  const headers = { 'x-dm-passphrase': DM_SECRET };
+  const art = Buffer.from('<svg width="960" height="700" xmlns="http://www.w3.org/2000/svg"><rect width="960" height="700" fill="#544733"/></svg>');
+  const { default: sharp } = await import('sharp');
+  const response = await request.post(`/api/sessions/${code}/maps`, { headers,
+    multipart: { name: 'Placement arena', image: { name: 'arena.png', mimeType: 'image/png', buffer: await sharp(art).png().toBuffer() } } });
+  expect(response.ok()).toBeTruthy();
+  const map = await response.json();
+  const admin = io(BASE, { transports: ['websocket'] });
+  const snapshot = async (): Promise<StateSnapshot> => (await admin.timeout(8000).emitWithAck('join', {
+    sessionCode: code, role: 'dm', dmPassphrase: DM_SECRET,
+  })).snapshot;
+  try {
+    await snapshot();
+    admin.emit('map:setActive', { mapId: map.id });
+    await snapshot();
+    await page.addInitScript(() => localStorage.setItem('dnd-environment-quality', 'legacy'));
+    await page.goto(`/dm?code=${code}`);
+    await page.locator('input[type=password]').fill(DM_SECRET);
+    await page.getByRole('button', { name: 'Rejoin as DM' }).click();
+    await expect(page.getByText('Active: Placement arena')).toBeVisible();
+    await page.getByLabel('Campaign menu', { exact: true }).click();
+    await page.getByRole('button', { name: 'Battle planner', exact: true }).click();
+    const planner = page.getByRole('dialog', { name: 'Battle planner' });
+    await planner.getByLabel('Battle name').fill('Unsaved placement draft');
+    await planner.getByLabel('Search creatures').fill('Grick');
+    await planner.getByRole('button', { name: 'Add Grick as enemy (Saved library)' }).click();
+    await planner.getByLabel('Enemy 1 count').fill('2');
+    await planner.getByRole('button', { name: 'Add Grick to Creatures', exact: true }).click();
+    await expect(planner.getByText('Grick added to Creatures.')).toBeVisible();
+    const initial = await snapshot();
+    expect(initial.tokens).toHaveLength(0);
+    const grick = initial.monsterTemplates.find(template => template.name === 'Grick')!;
+    expect(grick.modelType).toBe('grick');
+    expect((await admin.timeout(8000).emitWithAck('token:spawn', { mapId: map.id, kind: 'monster', refId: grick.id, x: 250, y: 300, placementId: 'already-placed' })).ok).toBe(true);
+    expect((await admin.timeout(8000).emitWithAck('token:spawn', { mapId: map.id, kind: 'monster', refId: grick.id, x: 250, y: 300, placementId: 'already-placed' })).ok).toBe(true);
+    expect((await snapshot()).tokens).toHaveLength(1);
+    await planner.getByRole('button', { name: 'Place Grick on map', exact: true }).click();
+    await expect(planner).toBeHidden();
+    const banner = page.locator('.place-banner');
+    await expect(banner).toContainText('1 left');
+    const stage = await page.locator('.stage-wrap').boundingBox();
+    expect(stage).toBeTruthy();
+    await page.mouse.click(stage!.x + stage!.width * .55, stage!.y + stage!.height * .55);
+    await expect(banner).toContainText('Finished placing Grick');
+    expect((await snapshot()).tokens).toHaveLength(2);
+    await banner.getByRole('button', { name: 'Back to battle planner' }).click();
+    await expect(planner.getByLabel('Battle name')).toHaveValue('Unsaved placement draft');
+    await planner.getByRole('button', { name: 'Place Grick on map', exact: true }).click();
+    await expect(planner.getByText('This map already has the planned number of Grick.')).toBeVisible();
+    const advice = planner.getByRole('region', { name: 'AI battle assist' });
+    await advice.getByLabel('Evaluate').selectOption('map');
+    await advice.getByLabel('Adjust').selectOption('cr');
+    const before = await snapshot();
+    await advice.getByRole('button', { name: 'Auto-scale to target' }).click();
+    const confirm = page.getByRole('dialog', { name: 'Apply CR to map?' });
+    await expect(confirm).toContainText(/Grick.*Encounter XP goes from 900/);
+    await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
+    expect((await snapshot()).monsters.map(monster => monster.level)).toEqual(before.monsters.map(monster => monster.level));
+    await expect(advice.getByRole('button', { name: 'Apply CR to map', exact: true }).first()).toBeVisible();
+    await advice.getByRole('button', { name: 'Auto-scale to target' }).click();
+    await confirm.getByRole('button', { name: 'Apply CR to map', exact: true }).click();
+    await expect(advice.getByRole('status')).toContainText(/Updated .* on Placement arena to CR/);
+    const after = await snapshot();
+    expect(after.tokens.map(token => token.id)).toEqual(before.tokens.map(token => token.id));
+    expect(after.monsters.some(monster => monster.level < 2)).toBe(true);
+    expect(after.monsterTemplates.find(template => template.id === grick.id)?.level).toBe(2);
+    await planner.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Discard unsaved changes?' }).getByRole('button', { name: 'Discard changes' }).click();
+    await page.getByRole('button', { name: 'Creatures', exact: true }).click();
+    await expect(page.getByRole('complementary', { name: 'Creatures' }).locator('.spawn-row').filter({ hasText: 'Grick' })).toBeVisible();
+  } finally { admin.disconnect(); }
 });
 
 // The full library chain, across two windows in one browser: find an SRD

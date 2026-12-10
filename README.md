@@ -91,6 +91,7 @@ Prefer to do it by hand? Follow **Setup** and **Run** below.
 
 **Combat**
 - **Initiative tracker:** roll-all (d20), roll-missing, Next (wraps), **End combat**; active turn highlighted on the board and in the panel. A **round counter** (DM-editable) ticks on each wrap; objects (chests/doors/traps) sit out of initiative, and **dead creatures keep their slot but are skipped** (downed PCs still take their death-save turn).
+- **Battle planner:** open **Campaign → Battle planner** to choose the participating PCs, add enemies and allies, and compare the encounter against the 2024 XP budgets. Import the current map roster or pick creatures from the campaign, library, or rules. The **Neutral creatures** setting controls how neutrals count in planning. **AI battle assist** ranks budget-checked changes to the draft. Choose **CR only** to keep the roster and preview the app's scaled stats and XP. **Apply to draft** updates the plan. When checking the current map, **Apply CR to map** lets the DM confirm and scale the named creatures in place. **Auto-scale to target** selects an applicable CR change that reaches the chosen difficulty and asks for confirmation. Use **Add to Creatures** to prepare a spawn button or **Place on map** to click or tap where each missing creature goes. Saved battles and notes are private to the DM and included in campaign backups.
 - **Automated weapon attacks**, **saving throws**, and **heals that apply on cast** (Heal-target dropdown, casting mod added) resolve from stat blocks (`shared/combatMath.ts`); every HP change is floated over the token and noted in the log ("Druk HP 42→38").
 - **Dice roller** with a **shared roll log** visible to everyone — quick dice, custom expressions (`2d6+3`) or **`/roll 2d6+3` typed in chat**, advantage/disadvantage, per-die faces, a **Clear** button, and color-coding by roller and by roll type (attacks / saves / plain rolls). A DM **Hide DM rolls** toggle keeps the DM's rolls out of player logs (damage still applies).
 - Buff/nerf buttons with custom text drive the green/red status rings.
@@ -357,7 +358,7 @@ is **not** affiliated with, endorsed, or sponsored by Wizards of the Coast.
 > licensed under the Creative Commons Attribution 4.0 International License,
 > available at <https://creativecommons.org/licenses/by/4.0/legalcode>.
 
-The new undead, cultist and demon library entries also use SRD 5.2.1:
+The battle planner's XP tables and the undead, cultist and demon library entries also use SRD 5.2.1:
 
 > This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1")
 > by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd.

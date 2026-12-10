@@ -39,6 +39,15 @@ db.exec(`
     last_played_at      INTEGER NOT NULL DEFAULT 0
   );
 
+  CREATE TABLE IF NOT EXISTS battle_plans (
+    id          TEXT PRIMARY KEY,
+    session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    draft       TEXT NOT NULL,
+    revision    INTEGER NOT NULL DEFAULT 1,
+    updated_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_battle_plans_session ON battle_plans(session_id, updated_at);
+
   CREATE TABLE IF NOT EXISTS maps (
     id              TEXT PRIMARY KEY,
     session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,

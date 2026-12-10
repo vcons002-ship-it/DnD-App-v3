@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { RestMenu } from './RestMenu';
 import { useNavigate } from 'react-router-dom';
 import type { StateSnapshot } from '../../../shared/types';
+import type { BattlePlacement } from '../../../shared/battlePlacement';
 import { useStore } from '../state/socket';
 import { useCombatState, useCreature, useToken } from '../store/useGameStore';
 import { SettingsModal } from './SettingsModal';
@@ -18,11 +19,16 @@ import {COMPACT_TOOLBAR_VIEWPORT,useCompactViewport} from '../lib/useCompactView
 import {CompactToolbarMenu} from './CompactToolbarMenu';
 import '../compact-toolbar.css';
 
+const BattlePlanner = lazy(() => import('./BattlePlanner').then(module => ({ default: module.BattlePlanner })));
+
 /**
  * Shared top app bar: global actions (load session, settings, copy link) plus
  * the session info readout. Role-aware — players get info + leave only.
  */
-export function TopToolbar({ snapshot, compactDm = false }: { snapshot: StateSnapshot; compactDm?: boolean }) {
+export function TopToolbar({ snapshot, compactDm = false, placementPaused = false, onBattlePlace, onBattleResume }: {
+  snapshot: StateSnapshot; compactDm?: boolean; placementPaused?: boolean;
+  onBattlePlace?: (placement: BattlePlacement) => void; onBattleResume?: () => void;
+}) {
   useDmUiScale();
   const compactToolbar=useCompactViewport(COMPACT_TOOLBAR_VIEWPORT);
   const disconnect = useStore((s) => s.disconnect);
@@ -30,6 +36,7 @@ export function TopToolbar({ snapshot, compactDm = false }: { snapshot: StateSna
   const navigate = useNavigate();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
+  const [battleOpen, setBattleOpen] = useState(false);
   const [musicMuted, setMusicMutedState] = useState(isMusicMuted());
   const [guideOpen, setGuideOpen] = useState(false);
   useEffect(() => subscribeMusicPrefs(() => setMusicMutedState(isMusicMuted())), []);
@@ -122,6 +129,10 @@ export function TopToolbar({ snapshot, compactDm = false }: { snapshot: StateSna
             >
               📚 Monsters
             </button>
+            {onBattlePlace && <button className="btn tiny" type="button" onClick={() => {
+              if (placementPaused) onBattleResume?.();
+              setBattleOpen(true);
+            }}>Battle planner</button>}
             {hasRulebook && (
               <button
                 className="btn tiny"
@@ -240,6 +251,9 @@ export function TopToolbar({ snapshot, compactDm = false }: { snapshot: StateSna
       {isDm && <button className="btn tiny dm-settings-trigger" type="button" aria-label="Settings" title="Settings" onClick={() => setSettingsOpen(true)}><span aria-hidden="true">&#9881;</span><span className="dm-settings-label"> Settings</span></button>}
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
       {musicOpen && isDm && <MusicModal snapshot={snapshot} onClose={() => setMusicOpen(false)} />}
+      {battleOpen && isDm && onBattlePlace && <Suspense fallback={null}>
+        <BattlePlanner key={snapshot.sessionCode} snapshot={snapshot} onClose={() => setBattleOpen(false)} onPlace={onBattlePlace} paused={placementPaused} />
+      </Suspense>}
       {guideOpen && <GuideModal onClose={() => setGuideOpen(false)} />}
       {isDm && <RulebookViewer />}
       <MusicAudioHost music={snapshot.music} />

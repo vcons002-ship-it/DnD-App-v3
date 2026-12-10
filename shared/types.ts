@@ -1630,6 +1630,8 @@ export type TokenSpawnPayload = {
   refId: string;
   x: number;
   y: number;
+  /** Identifies one acknowledged placement so a retry cannot create a second token. */
+  placementId?: string;
 };
 export type DamagePayload = { kind: TokenKind; refId: string; amount: number };
 /** Grant temporary HP — sets the buffer pool to `amount` (not additive). */
@@ -2141,7 +2143,7 @@ export interface ClientToServerEvents {
   'token:resize': (payload: TokenResizePayload) => void;
   'token:setLantern': (payload: {tokenId:string;enabled:boolean}) => void;
   'token:setShape': (payload: TokenSetShapePayload) => void;
-  'token:spawn': (payload: TokenSpawnPayload) => void;
+  'token:spawn': (payload: TokenSpawnPayload, ack?: (result: { ok: boolean }) => void) => void;
   'token:delete': (payload: TokenDeletePayload) => void;
   'token:duplicate': (payload: TokenDuplicatePayload) => void;
   'token:setHidden': (payload: TokenSetHiddenPayload) => void;

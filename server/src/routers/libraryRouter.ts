@@ -12,6 +12,7 @@ import {
   getActiveMapId,
   getCharacter,
   getMap,
+  getMonster,
   importMaps,
   instantiateMonster,
   listTokens,
@@ -32,7 +33,9 @@ export const libraryRouter = {
     actorRole: 'dm' | 'player';
     actorSocketId?: string;
   }): VersionedActionPatch<{ tokenId: string; mapId: string; kind: TokenKind; refId: string; x: number; y: number }> | null {
-    if (!getMap(params.mapId)) return null;
+    if (getMap(params.mapId)?.sessionId !== params.sessionId || !Number.isFinite(params.x) || !Number.isFinite(params.y)) return null;
+    if (params.kind === 'pc' && getCharacter(params.refId)?.sessionId !== params.sessionId) return null;
+    if (params.kind === 'monster' && getMonster(params.refId)?.sessionId !== params.sessionId) return null;
     if (params.actorRole !== 'dm') {
       if (params.kind !== 'pc') return null;
       const c = getCharacter(params.refId);

@@ -1224,9 +1224,13 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
       if (mapAuthoringRouter.executeCoverFog({ sessionId: sid, mapId, layer, actorSocketId: socket.id })) afterChange();
     });
 
-    on('token:spawn', (p) => {
+    const placedRequests = new Set<string>();
+    on('token:spawn', (p, acknowledge) => {
       const sid = sessionId();
-      if (!sid) return;
+      const ack = typeof acknowledge === 'function' ? acknowledge : undefined;
+      if (!sid || !p || (p.kind !== 'pc' && p.kind !== 'monster')) { ack?.({ ok: false }); return; }
+      const placementKey = p.placementId && /^[\w-]{1,80}$/.test(p.placementId) ? `${sid}:${p.placementId}` : undefined;
+      if (placementKey && placedRequests.has(placementKey)) { ack?.({ ok: true }); return; }
       if (libraryRouter.executeSpawnToken({
         sessionId: sid,
         mapId: p.mapId,
@@ -1237,8 +1241,13 @@ export function registerSocketHandlers(io: IOServer, options:{livePhysics?:boole
         actorRole: isDm() ? 'dm' : 'player',
         actorSocketId: socket.id,
       })) {
+        if (placementKey) {
+          placedRequests.add(placementKey);
+          if (placedRequests.size > 200) placedRequests.delete(placedRequests.values().next().value!);
+        }
+        ack?.({ ok: true });
         afterChange();
-      }
+      } else ack?.({ ok: false });
     });
 
     // ---- Shared: anyone in the session may move/resize tokens (per spec) ----

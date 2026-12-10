@@ -3285,14 +3285,7 @@ function toMonsterInput(m: Monster): MonsterInput {
   };
 }
 
-function insertMonster(
-  sessionId: string,
-  opts: MonsterInput,
-  meta: { isTemplate: boolean; templateId: string | null; name: string },
-): Monster {
-  const id = newId();
-  const type = opts.creatureType ?? '';
-  const icon = opts.icon || iconForCreature(meta.name, type);
+export function normalizeMonsterCombat(opts: Pick<MonsterInput, 'actions' | 'sheetAbilities' | 'weapons' | 'source'>) {
   // `actions` is only a transport shape (SRD / AI / pasted stat blocks): weapon-
   // like entries ("+4 to hit, 1d6+2 slashing") become rollable weapons, the rest
   // merge into sheetAbilities. Stored monsters always keep `actions` empty.
@@ -3313,6 +3306,18 @@ function insertMonster(
     ...(opts.sheetAbilities ?? []),
     ...actionsToSheetAbilities(actions, { makeId: newId, source: opts.source }),
   ];
+  return { weapons: sanitizeWeapons(weapons), sheetAbilities };
+}
+
+function insertMonster(
+  sessionId: string,
+  opts: MonsterInput,
+  meta: { isTemplate: boolean; templateId: string | null; name: string },
+): Monster {
+  const id = newId();
+  const type = opts.creatureType ?? '';
+  const icon = opts.icon || iconForCreature(meta.name, type);
+  const { weapons, sheetAbilities } = normalizeMonsterCombat(opts);
   db.prepare(
     `INSERT INTO monsters
        (id, session_id, name, creature_type, max_hp, cur_hp,
@@ -3344,7 +3349,7 @@ function insertMonster(
     meta.templateId,
     opts.disposition ?? 'enemy',
     // A spawned instance's weapons drive resolveAttack — clamp like the PC path.
-    JSON.stringify(sanitizeWeapons(weapons)),
+    JSON.stringify(weapons),
     opts.level ?? 0,
     opts.objectKind ?? null,
     opts.loot ? JSON.stringify(opts.loot) : null,
