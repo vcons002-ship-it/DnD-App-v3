@@ -10,6 +10,7 @@ import path from 'node:path';
 import { db, newId, newSessionCode } from './db.js';
 import { normalizeSessionCode, SessionCodeError } from './sessions.js';
 import { config } from './config.js';
+import { readStoredBattleDraft } from './battlePlans.js';
 
 type Row = Record<string, unknown>;
 
@@ -23,6 +24,7 @@ export type SessionBundle = {
   exploredTerrain?: Row[];
   personalExploredTerrain?: Row[];
   renderingPolicies?: Row[];
+  battlePlans?: Row[];
   characters: Row[];
   monsters: Row[];
   measurements: Row[];
@@ -86,6 +88,7 @@ export function exportSession(code: string): SessionBundle | null {
     exploredTerrain: all('SELECT t.* FROM explored_terrain t JOIN maps m ON t.map_id = m.id WHERE m.session_id = ?', sid),
     personalExploredTerrain: all('SELECT t.* FROM personal_explored_terrain t JOIN maps m ON t.map_id = m.id WHERE m.session_id = ?', sid),
     renderingPolicies: all('SELECT * FROM rendering_policies WHERE session_id = ?', sid),
+    battlePlans: all('SELECT * FROM battle_plans WHERE session_id = ?', sid),
     characters: all('SELECT * FROM characters WHERE session_id = ?', sid),
     monsters: all('SELECT * FROM monsters WHERE session_id = ?', sid),
     measurements: all('SELECT * FROM measurements WHERE session_id = ?', sid),
@@ -296,6 +299,13 @@ const importSessionRows = db.transaction(
         session_id: sid,
         template_id: newRef(m.template_id, monIds),
       });
+
+    for (const plan of data.battlePlans ?? []) {
+      const draft = readStoredBattleDraft(plan.draft);
+      if (!draft) throw new Error('Invalid battle plan in backup.');
+      draft.partyIds = draft.partyIds.flatMap(id => charIds.get(id) ?? []);
+      insertRow('battle_plans', {}, { id: newId(), session_id: sid, draft: JSON.stringify(draft), updated_at: now });
+    }
 
     // Restore only attachments referenced by chat. New IDs/files prevent imports
     // from sharing access with their source campaign, and uploader keys do not

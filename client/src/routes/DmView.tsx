@@ -23,10 +23,14 @@ import { TopToolbar } from '../components/TopToolbar';
 import { useSelection } from '../lib/useSelection';
 import { useSpawnRequests } from '../lib/spawnChannel';
 import { resolveToken } from '../lib/entities';
+import type { BattlePlacement } from '../../../shared/battlePlacement';
+
+type BattleDrop = BattlePlacement & { mapId: string };
 
 export function DmView() {
   const snapshot = useStore((s) => s.snapshot);
   const spawnToken = useStore((s) => s.spawnToken);
+  const notify = useStore((s) => s.notify);
   const moveToken = useStore((s) => s.moveToken);
   const deleteToken = useStore((s) => s.deleteToken);
   const undo = useStore((s) => s.undo);
@@ -40,6 +44,9 @@ export function DmView() {
     kind: 'pc' | 'monster';
     refId: string;
   } | null>(null);
+  const [battleDrop, setBattleDrop] = useState<BattleDrop | null>(null);
+  const [dropping, setDropping] = useState(false);
+  const inFlightDrop = useRef(false);
   const teleportTokens = useMemo(
     () => (snapshot ? snapshot.tokens.filter((t) => teleportingTokenIds.includes(t.id)) : []),
     [snapshot, teleportingTokenIds],
@@ -48,9 +55,44 @@ export function DmView() {
   // The standalone Monster Library window has no map canvas, so its "Place on
   // map" hands off to us: arm the same placement flow the left panel uses and
   // the DM clicks the exact spot here.
-  useSpawnRequests(snapshot?.sessionCode, (req) =>
-    setPending({ kind: req.kind === 'pc' ? 'pc' : 'monster', refId: req.refId }),
-  );
+  useSpawnRequests(snapshot?.sessionCode, (req) => {
+    if (battleDrop) return;
+    setPending({ kind: req.kind === 'pc' ? 'pc' : 'monster', refId: req.refId });
+  });
+
+  const resumeBattle = () => { if (!inFlightDrop.current) setBattleDrop(null); };
+  const armBattle = (placement: BattlePlacement) => {
+    if (!placement.mapId) return;
+    setTeleportingTokens([]);
+    setPending({ kind: 'monster', refId: placement.refId });
+    setBattleDrop({ ...placement, mapId: placement.mapId });
+  };
+
+  useEffect(() => {
+    if (battleDrop && snapshot?.map?.id !== battleDrop.mapId) {
+      setBattleDrop(null);
+      setPending(null);
+    }
+  }, [battleDrop, snapshot?.map?.id]);
+
+  const placeBattleToken = async (placement: BattleDrop, x: number, y: number) => {
+    if (inFlightDrop.current || !placement.remaining) return;
+    const socket = useStore.getState().socket;
+    if (!socket?.connected) { notify('Reconnect before placing battle creatures.'); return; }
+    const socketId = socket.id;
+    const placementId = crypto.randomUUID();
+    const payload = { placementId, mapId: placement.mapId, kind: 'monster' as const, refId: placement.refId, x, y };
+    inFlightDrop.current = true;
+    setDropping(true);
+    try {
+      const send = () => socket.timeout(5000).emitWithAck('token:spawn', payload);
+      const result = await send().catch(() => socket.connected && socket.id === socketId ? send() : { ok: false });
+      if (!result.ok) { notify('Could not confirm placement. Check the map before retrying.'); return; }
+      setBattleDrop(current => current === placement ? { ...placement, remaining: placement.remaining - 1 } : current);
+      if (placement.remaining === 1) setPending(current => current?.refId === placement.refId ? null : current);
+    } catch { notify('Could not confirm placement. Check the map before retrying.'); }
+    finally { inFlightDrop.current = false; setDropping(false); }
+  };
 
   // "Next turn" hands the DM the creature whose turn it is: selected (so the
   // Combat section and the right-click menu attack AS it) and brought into view.
@@ -97,20 +139,25 @@ export function DmView() {
         undo();
       }
       if (e.key === 'Escape') {
+        if (battleDrop && inFlightDrop.current) return;
+        if (battleDrop && !inFlightDrop.current) setBattleDrop(null);
         setPending(null);
         setTeleportingTokens([]);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedIds, deleteToken, setSelectedIds, undo, setTeleportingTokens]);
+  }, [selectedIds, deleteToken, setSelectedIds, undo, setTeleportingTokens, battleDrop]);
 
   useEffect(() => { window.scrollTo(0, 0); }, [snapshot?.map?.id]);
   if (!snapshot) return <div className="loading"><MapLoadingBar mode="screen" label="Opening Campaign…" /></div>;
 
   return (
     <div className="layout dm-fantasy">
-      <TopToolbar snapshot={snapshot} compactDm />
+      <TopToolbar snapshot={snapshot} compactDm placementPaused={!!battleDrop} onBattlePlace={armBattle} onBattleResume={() => {
+        resumeBattle();
+        if (!inFlightDrop.current) setPending(null);
+      }} />
 
       <div className="body">
         <div id="dm-turn-announcement" className="dm-turn-announcement" />
@@ -125,7 +172,15 @@ export function DmView() {
               ↶ Undo {snapshot.undoLabel.toLowerCase()}
             </button>
           )}
-          {pending && snapshot.map && (
+          {battleDrop && snapshot.map?.id === battleDrop.mapId && (
+            <div className="place-banner" role="status">
+              <span className="place-banner-text">{battleDrop.remaining
+                ? <><strong>{battleDrop.name}</strong> · {battleDrop.remaining} left. Tap the map to place one.</>
+                : <>Finished placing <strong>{battleDrop.name}</strong>.</>}</span>
+              <button className="btn tiny" disabled={dropping} onClick={() => { resumeBattle(); setPending(null); }}>Back to battle planner</button>
+            </div>
+          )}
+          {!battleDrop && pending && snapshot.map && (
             <PlacementBanner
               snapshot={snapshot}
               pending={pending}
@@ -152,7 +207,8 @@ export function DmView() {
             onMoveToken={handleMove}
             focusRequest={focusRequest}
             onPlaceAt={
-              pending && snapshot.map
+              battleDrop ? (snapshot.map?.id === battleDrop.mapId && battleDrop.remaining ? (x, y) => void placeBattleToken(battleDrop, x, y) : undefined)
+              : pending && snapshot.map
                 ? (x, y) =>
                     spawnToken(snapshot.map!.id, pending.kind, pending.refId, x, y)
                 : teleportTokens.length > 0 && snapshot.map
@@ -176,7 +232,10 @@ export function DmView() {
           pending={pending}
           mapsAndCreatures={(section) => (
             <DmPanel snapshot={snapshot} section={section} pending={pending}
-              onPickSpawn={(kind, refId) => setPending(cur => cur?.refId === refId ? null : { kind, refId })} />
+              onPickSpawn={(kind, refId) => {
+                if (battleDrop) return;
+                setPending(cur => cur?.refId === refId ? null : { kind, refId });
+              }} />
           )}
           initiative={<InitiativePanel snapshot={snapshot} selectedTokenId={primaryId}
             onSelectToken={t => handleSelect(t, false)} />}

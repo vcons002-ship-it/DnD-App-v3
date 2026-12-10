@@ -40,6 +40,7 @@ import {
 import { broadcastSnapshots, type IOServer } from './connections.js';
 import { publicUrl } from './tunnel.js';
 import { searchSrd, getSrd } from './creatures/srd.js';
+import { createBattlePlanRouter } from './battlePlans.js';
 import { getCreatureBuilderContext } from './creatures/context.js';
 import {
   ALLOWED_AUDIO_EXT,
@@ -469,6 +470,8 @@ export function createApiRouter(io: IOServer): Router {
       throw err;
     }
   });
+
+  router.use('/sessions/:code/battle-plans', createBattlePlanRouter(requireDm, sessionId => broadcastSnapshots(io, sessionId)));
 
   // Preview another session's maps (with token counts) for the import picker.
   router.get('/sessions/:code/maps', (req, res) => {

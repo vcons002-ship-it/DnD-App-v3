@@ -1,0 +1,101 @@
+.app-dialog.battle-planner {
+  width: min(940px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  line-height: 1.45;
+}
+.battle-planner .battle-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  align-items: center;
+  padding: 14px 20px;
+  background: #222328;
+  border-bottom: 1px solid #7b684a;
+}
+.battle-planner .battle-editor {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 16px 20px 20px;
+}
+.battle-plan-controls, .battle-group-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+.battle-planner select, .battle-planner textarea {
+  width: 100%;
+  min-height: 42px;
+  padding: 7px;
+  border: 1px solid #806d4c;
+  border-radius: 4px;
+  background: #0e141b;
+  color: #eee7d8;
+  font: inherit;
+}
+.battle-planner h3, .battle-planner h4 { margin: 0; color: #eed7a9; }
+.battle-planner h3 { font-size: 17px; }
+.battle-planner .battle-muted { color: #c1b7a5; }
+.battle-planner p { margin: 6px 0 0; white-space: normal; }
+.battle-planner .battle-section-heading, .battle-planner .battle-save {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.battle-summary {
+  padding: 14px;
+  background: #191c22;
+  border: 1px solid #7b684a;
+  border-radius: 6px;
+}
+.battle-score { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 8px; margin: 12px 0; }
+.battle-score div { border-left: 2px solid #bb9c60; padding-left: 9px; }
+.battle-score strong { display: block; font-size: clamp(17px, 2.7vw, 23px); color: #ffe2a7; }
+.battle-score small, .battle-results small { display: block; color: #c1b7a5; }
+.battle-budgets { border-collapse: collapse; width: 100%; text-align: right; font-variant-numeric: tabular-nums; }
+.battle-budgets th, .battle-budgets td { border-bottom: 1px solid #5e5141; padding: 5px 7px; }
+.battle-budgets :is(th, td):first-child { text-align: left; }
+.battle-budgets .battle-target { color: #ffe2a7; background: #453b28; }
+.battle-alerts { margin-top: 10px; border-left: 2px solid #d68a66; padding-left: 9px; }
+.battle-alerts ul { margin: 5px 0; padding-left: 18px; }
+.battle-advice, .battle-map-roster { padding: 12px; border: 1px solid #7b684a; border-radius: 6px; }
+.battle-map-roster .battle-section-heading { margin-bottom: 0; }
+.battle-advice-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.battle-advice-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 8px; }
+.battle-advice-options article { border: 1px solid #645640; border-radius: 5px; padding: 9px; margin-top: 8px; overflow-wrap: anywhere; }
+.battle-advice-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.battle-advice-options ul { padding-left: 17px; margin: 6px 0; font-size: 13px; }
+.battle-party-grid, .battle-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.battle-party-grid { gap: 4px 10px; margin-top: 7px; }
+.battle-planner .battle-check { display: flex; align-items: center; gap: 7px; min-height: 32px; overflow-wrap: anywhere; }
+.battle-planner .battle-check input { width: 17px; min-height: auto; height: 17px; padding: 0; flex: none; accent-color: #c4a365; }
+.battle-results { list-style: none; margin: 8px 0 0; padding: 0; max-height: 222px; overflow: auto; }
+.battle-results li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; padding: 6px 0; border-bottom: 1px solid #5e5141; align-items: center; }
+.battle-results li span { overflow-wrap: anywhere; }
+.battle-group { border: 1px solid #645640; border-radius: 5px; padding: 8px; margin-bottom: 8px; background: #181c21; }
+.battle-group-title { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; margin-bottom: 6px; }
+.battle-placement-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.battle-group-fields { grid-template-columns: minmax(55px, .55fr) minmax(64px, .7fr) minmax(88px, 1fr); }
+.battle-group-xp { padding-bottom: 9px; color: #eed7a9; text-align: right; }
+.battle-profile { font-size: 13px; }
+.battle-planner .battle-save { justify-content: flex-end; margin: 0; }
+.battle-save [role='status'] { flex: 1 0 170px; }
+
+@media (max-width: 660px) {
+  .app-dialog.battle-planner { width: calc(100vw - 12px); max-height: calc(100dvh - 12px); }
+  .battle-planner .battle-header { padding: 10px 12px; }
+  .battle-planner .battle-editor { padding: 12px; }
+  .battle-sides, .battle-party-grid { grid-template-columns: 1fr; }
+  .battle-plan-controls { grid-template-columns: 1fr auto; }
+  .battle-plan-controls > :first-child { grid-column: 1 / -1; }
+  .battle-budgets th, .battle-budgets td { padding-inline: 4px; }
+  .battle-planner .btn { padding-inline: 8px; }
+}
