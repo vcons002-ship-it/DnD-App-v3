@@ -56,3 +56,25 @@ export function workshopCreatures(): CreatureTemplate[] {
     prop('Mossy Granite Rock', 'mossy-granite-rock', 'other'),
   ];
 }
+
+/** Added after the original workshop batch shipped. */
+export function workshopGrick(): CreatureTemplate {
+  return {
+    ...base, ...appearance('grick'), name: 'Grick', creatureType: 'Medium monstrosity',
+    level: 2, maxHp: 27, armorClass: 14, speed: '30 ft., climb 30 ft.', darkvisionFt: 60,
+    stats: { STR: 14, DEX: 14, CON: 11, INT: 3, WIS: 14, CHA: 5 },
+    resistances: ['nonmagical bludgeoning/piercing/slashing'],
+    weapons: [
+      { name: 'Tentacles', kind: 'melee', attackBonus: 4, range: '5 ft.', damage: '2d6+2', damageType: 'slashing' },
+      { name: 'Beak', kind: 'melee', attackBonus: 4, range: '5 ft.', damage: '1d6+2', damageType: 'piercing' },
+    ],
+    actions: [
+      { name: 'Multiattack', description: 'Attack with Tentacles first. On a hit, the Grick can follow with Beak against that target.' },
+      { name: 'Tentacles', description: '+4 to hit, reach 5 ft., 2d6+2 slashing.' },
+      { name: 'Beak', description: '+4 to hit, reach 5 ft., 1d6+2 piercing.' },
+    ],
+    abilities: [
+      { name: 'Stone Camouflage', description: 'Advantage on Dexterity (Stealth) checks to hide in rocky terrain.' },
+    ],
+  };
+}
