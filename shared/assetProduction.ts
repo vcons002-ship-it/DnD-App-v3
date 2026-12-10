@@ -10,6 +10,10 @@ export function verifiedTextureViews(receipt: { multiview_texture_verified?: boo
 /** Snapshot visual evidence at submission, so retries do not change equipment. */
 export function creatureArtBrief(creature: AssetCreature, notes = ''): string {
   const clean = (s: string) => s.replace(/[\r\n]+/g, ' ').slice(0, 600);
+  if (creature.objectKind) return [
+    `Map prop: ${clean(creature.name || creature.objectKind)}. Object type: ${creature.objectKind}.`,
+    notes.trim() ? `DM appearance notes: ${clean(notes.trim())}` : '',
+  ].filter(Boolean).join('\n');
   const entries = [...(creature.actions ?? []), ...(creature.abilities ?? []), ...(creature.sheetAbilities ?? [])];
   const armor = entries.map(a => `${a.name}: ${a.description}`).filter(s => /armor|armour|plate|chain\s?mail|leather|shield|robe|brigandine|breastplate/i.test(s));
   return [
@@ -81,7 +85,7 @@ export type AssetJob = {
   requestedBy?:string; requestedAt?:string;
   /** The finished token art has been put on the character once; a restart must not repeat it. */
   iconApplied?:boolean;
-  sourceMonsterId?: string; artBrief?: string; subjectFamily?: string;
+  sourceMonsterId?: string; objectKind?: Monster['objectKind']; artBrief?: string; subjectFamily?: string;
   id: string; family: string; state: 'queued' | 'running' | 'awaiting_approval' | 'cancelling' | 'cancelled' | 'failed' | 'ready';
   stage: string; attempts: number; updatedAt: string; error?: string;
 };

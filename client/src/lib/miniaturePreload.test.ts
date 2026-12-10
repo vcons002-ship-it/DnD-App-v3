@@ -4,6 +4,17 @@ import manifest from '../../public/miniatures/manifest.json';
 import qualityManifest from '../../public/miniatures/quality-manifest.json';
 import battlefieldManifest from '../../public/miniatures/battlefield-manifest.json';
 import {miniatureLodPair,miniatureLodForPixels} from '../../../shared/miniatureLod';
+import {WORKSHOP_MODELS} from '../../../shared/workshopModels';
+
+it('resolves packaged creature and prop models for rendering and preloads', () => {
+  for (const model of WORKSHOP_MODELS) {
+    const resolved = resolveMiniature(model.id, 'monster', { modelType: model.id, objectKind: model.objectKind });
+    expect(resolved?.url).toBe(model.url);
+    expect(resolved?.highDetail?.url).toBe(model.highDetail?.url);
+    expect(miniaturePreloadDefinitions([model.id])).toEqual([resolved]);
+  }
+  expect(resolveMiniature('A chest', 'monster', { objectKind: 'chest', modelType: 'oak-gate-door' })?.id).toBe('object-chest');
+});
 
 it('only prepares the coarse character model of the selected graphics pair',()=>{
   for(const id of ['druk','varis','vanec'])for(const quality of ['high','balanced','low'] as const){

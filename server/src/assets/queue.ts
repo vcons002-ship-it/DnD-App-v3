@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { MONSTER_MODEL_TYPES } from '../../../shared/monsterAppearance.js';
 import { assetJobPending, creatureArtBrief, heroArtBrief, productionFamily, validMiniatureDetail, type AssetCreature, type AssetJob, type ProducedMiniature, type SourceArt, type SourceArtView } from '../../../shared/assetProduction.js';
 import type { Character } from '../../../shared/types.js';
+import { WORKSHOP_CREATURE_MODELS } from '../../../shared/workshopModels.js';
 
 type Snapshot = { paused: boolean; jobs: AssetJob[]; models: ProducedMiniature[] };
 type State = Snapshot & { activeSourceArt?: string[]; localSourceArt?: string[] };
@@ -55,20 +56,22 @@ export class AssetQueue {
     return structuredClone({ paused, jobs, models });
   }
   enqueue(creature: AssetCreature, options?: { newModel: boolean; notes?: string }): AssetJob | undefined {
-    if (creature.objectKind) return;
+    if (creature.objectKind && !options?.newModel) return;
     const previousSubject = this.state.jobs.find(j => j.family === creature.modelType)?.subjectFamily;
-    const subjectFamily = productionFamily(options?.newModel ? { ...creature, modelType: previousSubject ?? (creature.modelType === 'none' ? '' : creature.modelType) } : creature);
+    const subjectFamily = creature.objectKind ? `object-${creature.objectKind}` :
+      productionFamily(options?.newModel ? { ...creature, modelType: previousSubject ?? (creature.modelType === 'none' ? '' : creature.modelType) } : creature);
     if (!subjectFamily) return;
     if (options?.newModel && !creature.id) return;
     const pending = options?.newModel && this.state.jobs.find(j => j.sourceMonsterId === creature.id && assetJobPending(j));
     if (pending) return { ...pending };
     const family = options?.newModel ? `${subjectFamily.slice(0, 30)}-custom-${randomUUID().slice(0, 8)}` : subjectFamily;
-    if (!options?.newModel && (MONSTER_MODEL_TYPES.includes(family as typeof MONSTER_MODEL_TYPES[number]) || this.state.models.some(m => m.id === family))) return;
+    if (!options?.newModel && (MONSTER_MODEL_TYPES.includes(family as typeof MONSTER_MODEL_TYPES[number]) ||
+      WORKSHOP_CREATURE_MODELS.has(family) || this.state.models.some(m => m.id === family))) return;
     const existing = this.state.jobs.find(j => j.family === family);
     if (existing) return { ...existing };
     // Bound accidental bulk imports without evicting useful completed records.
     if (this.state.jobs.filter(j => assetJobPending(j)).length >= 100) return;
-    const job: AssetJob = { id: randomUUID(), family, subjectFamily, artBrief: creatureArtBrief(creature, options?.notes), sourceMonsterId: options?.newModel ? creature.id : undefined, state: 'queued', stage: 'Waiting', attempts: 0, updatedAt: new Date().toISOString() };
+    const job: AssetJob = { id: randomUUID(), family, subjectFamily, objectKind: creature.objectKind, artBrief: creatureArtBrief(creature, options?.notes), sourceMonsterId: options?.newModel ? creature.id : undefined, state: 'queued', stage: 'Waiting', attempts: 0, updatedAt: new Date().toISOString() };
     this.state.jobs.push(job); this.save(); this.announce(`3D ${family}: queued. The 2D token remains available.`);
     void this.drain(); return { ...job };
   }

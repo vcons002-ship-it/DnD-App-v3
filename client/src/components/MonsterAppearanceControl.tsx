@@ -14,7 +14,9 @@ export function MonsterAppearanceControl({ monster }: { monster: Monster }) {
   const [tags, setTags] = useState((monster.visualTags ?? []).join(', '));
   useEffect(() => setTags((monster.visualTags ?? []).join(', ')), [monster.id, monster.visualTags?.join(',')]);
   const model = resolveMonsterModelType(monster);
-  if (monster.objectKind) return null;
+  if (monster.objectKind) {
+    return monster.modelType === 'spiritual-weapon' ? null : <AssetProductionStatus monster={monster} />;
+  }
   return <div className="monster-appearance">
     <label>3D family <select aria-label="3D family" value={monster.modelType ?? ''}
       onChange={e => update({ monsterId: monster.id, modelType: e.target.value })}>

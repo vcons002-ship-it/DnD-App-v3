@@ -2,6 +2,7 @@
 import './validate-monsters.mjs';
 import './validate-objects.mjs';
 import './validate-generated-quality.mjs';
+import './validate-workshop.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';

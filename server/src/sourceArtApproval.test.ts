@@ -94,6 +94,12 @@ it('asks for reconstruction-friendly realism and identical orthographic views, n
   expect(prompt).toContain('Same subject, scale');expect(prompt).not.toContain('Detailed painted miniature');
 });
 
+it('requests one closed freestanding door across four matching prop views',()=>{
+  const prompt=referenceArtPrompt({id:'door',family:'object-door-custom-example',objectKind:'door',artBrief:'Oak door with an iron ring',state:'queued',attempts:0,stage:'',updatedAt:''},{transparent:true});
+  for(const phrase of ['same closed door','2 by 2 layout','Oak door with an iron ring','transparent background','No creatures'])expect(prompt).toContain(phrase);
+  expect(prompt).not.toContain('battle-ready');
+});
+
 it('grounds monster prompts in canonical D&D 5e lore and omits handheld weapons for natural-attack beasts',()=>{
   const gorgon=referenceArtPrompt({id:'g',family:'gorgon',subjectFamily:'gorgon',artBrief:'Creature: Gorgon. Type: Large monstrosity.\nWeapons: Gore (melee), Hooves (melee).',state:'queued',attempts:0,stage:'',updatedAt:''});
   expect(gorgon).toContain('Dungeons & Dragons 5e (D&D 5e) gorgon monster');

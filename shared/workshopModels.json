@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 1,
+  "models": [
+    {
+      "id": "plate-spear-soldier",
+      "url": "/miniatures/workshop/plate-spear-soldier-dc75f1b869ec.glb",
+      "bytes": 3724244,
+      "triangles": 20763,
+      "sha256": "dc75f1b869ecc184fae2f07d9db5eb875efbd01454af35bb265fd9ac19e87687",
+      "baseDiameter": 1,
+      "baseCenter": [
+        0,
+        0,
+        0
+      ],
+      "portrait": {
+        "url": "/miniatures/workshop/plate-spear-soldier-54e7208a496d.webp",
+        "bytes": 113478,
+        "sha256": "54e7208a496d669a2c7d32791d5bbc0615e5c5143e8f4799ea02122e7dacb3bc"
+      },
+      "sourceArtSha256": "f8a6799b8bf0a3b52adfe13f8366881836ac927f375a14a070bbe14a6ac45891",
+      "highDetail": {
+        "url": "/miniatures/workshop/plate-spear-soldier-high-3065966165f4.glb",
+        "bytes": 4868028,
+        "triangles": 40764,
+        "sha256": "3065966165f48f79b0abcb6a7cdbc8f5bde4d7d1611a16ddc4fea1ee24c8ed1b",
+        "minPixels": 205
+      }
+    },
+    {
+      "id": "black-werewolf",
+      "url": "/miniatures/workshop/black-werewolf-6a3804bf9aac.glb",
+      "bytes": 2250024,
+      "triangles": 20740,
+      "sha256": "6a3804bf9aac0a1e17e3ec6f29f7316904219bb32091b4710f74699168f0a23e",
+      "baseDiameter": 1,
+      "baseCenter": [
+        0,
+        0,
+        0
+      ],
+      "portrait": {
+        "url": "/miniatures/workshop/black-werewolf-2f553e81c5fe.webp",
+        "bytes": 33496,
+        "sha256": "2f553e81c5fe62c5d8803581333a2f236c400c0cc09182d703c5b78e669e0562"
+      },
+      "sourceArtSha256": "f159eb86b2b6ee24a1d0ef416a2d3aa3361262d8eb5e5fb625ef70f462fb5124",
+      "highDetail": {
+        "url": "/miniatures/workshop/black-werewolf-high-8d86404aca42.glb",
+        "bytes": 3929572,
+        "triangles": 60763,
+        "sha256": "8d86404aca42e2cdabc4c7e74817a7920240634081e04dd5d2aaafeb317b000b",
+        "minPixels": 170
+      }
+    },
+    {
+      "id": "ironbound-chest",
+      "objectKind": "chest",
+      "url": "/miniatures/workshop/ironbound-chest-4b860bed2b71.glb",
+      "bytes": 4387752,
+      "triangles": 20000,
+      "sha256": "4b860bed2b717a3f24c658d5b2e85b675fa7e7db7ab01a2e689a53b7a8bcfc6a",
+      "baseDiameter": 1,
+      "baseCenter": [
+        0,
+        0,
+        0
+      ],
+      "portrait": {
+        "url": "/miniatures/workshop/ironbound-chest-1145caa21be9.webp",
+        "bytes": 48560,
+        "sha256": "1145caa21be969ea06695f6c4cf0ff48317c1c13dbb3f9281fe655498bb342a5"
+      },
+      "sourceArtSha256": "cd4f402b9975f1d357455a571e1572a6c5fcca56114d3c5f5d3a5a70058661a3",
+      "highDetail": {
+        "url": "/miniatures/workshop/ironbound-chest-high-cf7dae641828.glb",
+        "bytes": 5617568,
+        "triangles": 40000,
+        "sha256": "cf7dae6418288b83cf46d5925fa77f2523b218179f4c8d6602b9f58f9e46d8b5",
+        "minPixels": 384
+      }
+    },
+    {
+      "id": "oak-gate-door",
+      "objectKind": "door",
+      "url": "/miniatures/workshop/oak-gate-door-e003e5a2b947.glb",
+      "bytes": 3906632,
+      "triangles": 20000,
+      "sha256": "e003e5a2b94792c1d244a7fb5286fd9682bdfbcc05c11a888f2d162c31984acb",
+      "baseDiameter": 1,
+      "baseCenter": [
+        0,
+        0,
+        0
+      ],
+      "portrait": {
+        "url": "/miniatures/workshop/oak-gate-door-5416a820a833.webp",
+        "bytes": 34378,
+        "sha256": "5416a820a8330a02007bc95a487bfedccced54a4dc969439b354354e5a3b4a3b"
+      },
+      "sourceArtSha256": "fa0277ed59941d26a96dc3c2ab90d82d17dc1594b2d1d06d44585532f7e6e508",
+      "highDetail": {
+        "url": "/miniatures/workshop/oak-gate-door-high-16c67a39c172.glb",
+        "bytes": 5106440,
+        "triangles": 30000,
+        "sha256": "16c67a39c17296ddecca7bcafd53159a9f9ac4689392344da94cab3416e177ff",
+        "minPixels": 384
+      }
+    },
+    {
+      "id": "autumn-oak-tree",
+      "objectKind": "other",
+      "url": "/miniatures/workshop/autumn-oak-tree-802756dc0e05.glb",
+      "bytes": 4407488,
+      "triangles": 31167,
+      "sha256": "802756dc0e05a2c3889047611ec38484c98f6cb8a33678a8febfdd947ae1429c",
+      "baseDiameter": 1,
+      "baseCenter": [
+        0,
+        0,
+        0
+      ],
+      "portrait": {
+        "url": "/miniatures/workshop/autumn-oak-tree-2907ab2f30be.webp",
+        "bytes": 185790,
+        "sha256": "2907ab2f30be680ca051eba7b9aed6555d5fbff6cce8c1c837e4795bd9b08c43"
+      },
+      "sourceArtSha256": "5d16f3d37be0b65f1703149b054719198ace8ac6405dfdbed627d1d6462b7c7c",
+      "highDetail": {
+        "url": "/miniatures/workshop/autumn-oak-tree-high-9573e60e39dc.glb",
+        "bytes": 6088812,
+        "triangles": 120000,
+        "sha256": "9573e60e39dc8a2ce5aefef6a49b70b184c3cf5c84032c34d7db64c9124dd7f2",
+        "minPixels": 27
+      }
+    },
+    {
+      "id": "mossy-granite-rock",
+      "objectKind": "other",
+      "url": "/miniatures/workshop/mossy-granite-rock-3f2752d84906.glb",
+      "bytes": 3182456,
+      "triangles": 19999,
+      "sha256": "3f2752d849063bf0da27e40f5369db718504bba32c94da705342fd7e34a4a44a",
+      "baseDiameter": 1,
+      "baseCenter": [
+        0,
+        0,
+        0
+      ],
+      "portrait": {
+        "url": "/miniatures/workshop/mossy-granite-rock-395d46492546.webp",
+        "bytes": 45948,
+        "sha256": "395d464925462f240629ec28fdfd488bbfa3d237ebbd29a8923c79bb49c74a8b"
+      },
+      "sourceArtSha256": "07e651790cd27f03315729e321e319e9aa2059c361fa052b839b80e416e82d48"
+    }
+  ]
+}

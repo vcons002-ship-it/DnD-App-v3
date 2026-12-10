@@ -10,6 +10,7 @@ import type { TokenKind } from '../../../shared/types';
 import { type MonsterAppearance, monsterVariation, monsterVariantIds } from '../../../shared/monsterAppearance';
 import { productionFamily, validMiniatureDetail, type ProducedMiniature, type MiniatureDetailAsset } from '../../../shared/assetProduction';
 import { useEffect, useSyncExternalStore } from 'react';
+import { WORKSHOP_MODELS, WORKSHOP_MODELS_BY_ID, WORKSHOP_CREATURE_MODELS } from '../../../shared/workshopModels';
 
 /** Fit by the measured round base, never by weapons or full height. */
 export type MiniatureDefinition = {
@@ -33,7 +34,7 @@ function withReviewedHigh<T extends {sha256?:string;highDetail?:MiniatureDetailA
 /** Four-view Hunyuan reconstruction, shared by all defeated creature markers. */
 export const DEATH_SKULL: MiniatureDefinition = {id:'death-skull',url:'/miniatures/objects/death-skull-c1d9470a2def.glb',baseDiameter:1,baseCenter:[0,0,0]};
 export const SPIRITUAL_WEAPON: MiniatureDefinition = {id:'spiritual-weapon',url:'builtin:spiritual-weapon',baseDiameter:1,baseCenter:[0,0,0]};
-export const MINIATURES = Object.fromEntries([...manifest.models, ...monsters.models, ...monsters.variants, ...objects.models].map(model => [model.id, withReviewedHigh(model)])) as unknown as Record<MiniatureDefinition['id'], MiniatureDefinition>;
+export const MINIATURES = Object.fromEntries([...manifest.models, ...monsters.models, ...monsters.variants, ...objects.models, ...WORKSHOP_MODELS].map(model => [model.id, withReviewedHigh(model)])) as unknown as Record<MiniatureDefinition['id'], MiniatureDefinition>;
 const generated: Record<string, MiniatureDefinition> = Object.create(null);
 const qualityModels=new Map(qualityManifest.models.map(m=>[`${m.id}:${m.profile}`,{...MINIATURES[m.id],url:m.url,fallbackUrl:MINIATURES[m.id].url}]));
 const battlefieldModels=new Map(battlefieldManifest.models.map(m=>[m.id,{...MINIATURES[m.id],url:m.url,fallbackUrl:qualityModels.get(`${m.id}:low`)?.url??MINIATURES[m.id].url}]));
@@ -115,7 +116,7 @@ export function useMiniatureCatalog(enabled=true) {
   }, [enabled]);
   return current;
 }
-export function miniatureFamilies() { return [...new Set([...monsters.models.map(m => m.id), ...Object.keys(generated)])]; }
+export function miniatureFamilies() { return [...new Set([...monsters.models.map(m => m.id), ...WORKSHOP_CREATURE_MODELS, ...Object.keys(generated)])]; }
 /** Prepare every art variant of a requested family, independently of the number
  * or variant of concealed tokens. Assets never create a token/hit region. */
 export function miniaturePreloadDefinitions(families:readonly string[]):MiniatureDefinition[]{
@@ -134,6 +135,8 @@ export function resolveMiniature(name: string, kind: TokenKind, appearance: Mons
   if (kind === 'monster' && appearance.objectKind) {
     if(appearance.modelType&&generated[appearance.modelType])return generated[appearance.modelType];
     if(appearance.modelType==='spiritual-weapon')return SPIRITUAL_WEAPON;
+    const workshop = appearance.modelType && WORKSHOP_MODELS_BY_ID.get(appearance.modelType);
+    if (workshop && workshop.objectKind === appearance.objectKind) return MINIATURES[workshop.id];
     return MINIATURES[`object-${appearance.objectKind}`] ?? null;
   }
   const key = kind === 'pc' ? name.trim().toLowerCase() : productionFamily({ ...appearance, name });
@@ -141,5 +144,6 @@ export function resolveMiniature(name: string, kind: TokenKind, appearance: Mons
   const variant = kind === 'monster' ? monsterVariation(key, creatureId).variant : 0;
   const modelKey = kind === 'monster' ? monsterVariantIds(key)[variant] : key;
   if (kind === 'pc') return MINIATURES[key] ?? null;
-  return (bundledMonsterIds.has(modelKey) ? MINIATURES[modelKey] : null) ?? (bundledMonsterIds.has(key) ? MINIATURES[key] : null) ?? generated[key] ?? null;
+  return (bundledMonsterIds.has(modelKey) ? MINIATURES[modelKey] : null) ??
+    (bundledMonsterIds.has(key) || WORKSHOP_CREATURE_MODELS.has(key) ? MINIATURES[key] : null) ?? generated[key] ?? null;
 }

@@ -443,7 +443,7 @@ export function DmPanel({ snapshot, pending, onPickSpawn, section }: Props) {
           <LibraryCharacterPicker />
         </div>
 
-        <h4>Monsters</h4>
+        <h4>Monsters &amp; objects</h4>
         {pending?.kind === 'monster' && (
           <p className="hint">Click the map to drop a numbered instance.</p>
         )}
@@ -467,9 +467,9 @@ export function DmPanel({ snapshot, pending, onPickSpawn, section }: Props) {
               >
                 Edit
               </button>
-              {!m.objectKind&&<button className={`btn tiny ${modelId===m.id?'on':''}`} aria-expanded={modelId===m.id}
+              <button className={`btn tiny ${modelId===m.id?'on':''}`} aria-expanded={modelId===m.id}
                 title={`Prepare a 3D model for ${m.name} before placing`}
-                onClick={()=>{setEditingId(null);setModelId(cur=>cur===m.id?null:m.id);}}>3D model</button>}
+                onClick={()=>{setEditingId(null);setModelId(cur=>cur===m.id?null:m.id);}}>3D model</button>
               <button
                 className="btn tiny"
                 title="Remove this spawn button"
@@ -490,13 +490,13 @@ export function DmPanel({ snapshot, pending, onPickSpawn, section }: Props) {
             {editingId === m.id && <TemplateEditor monster={m} />}
             {modelId===m.id&&<section className="template-editor" aria-label={`3D model for ${m.name}`}>
               <h4>{m.name} - 3D model</h4>
-              <p className="hint">Create and choose its model here, then click the creature name to place it. New placements inherit the chosen model.</p>
+              <p className="hint">Choose its model here, then click the {m.objectKind ? 'object' : 'creature'} name to place it. New placements inherit the chosen model.</p>
               <AssetProductionStatus key={m.id} monster={m} initiallyExpanded />
             </section>}
           </div>
         ))}
         {monsters.length === 0 && (
-          <p className="muted">No creatures yet — add one below.</p>
+          <p className="muted">No creatures or objects yet. Add one below.</p>
         )}
 
         <div className="add-monster">

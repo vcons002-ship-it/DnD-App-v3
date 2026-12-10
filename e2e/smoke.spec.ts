@@ -1,5 +1,6 @@
 import { test, expect, request as pwRequest } from './helpers/test';
 import { DM_SECRET, PORT } from './playwright.config';
+import { WORKSHOP_MODELS } from '../shared/workshopModels';
 
 const BASE = `http://localhost:${PORT}`;
 
@@ -131,6 +132,32 @@ test('the Monster Library window opens and lists the session\'s creatures', asyn
   await page.getByRole('button', { name: /Find new/ }).click();
   await page.locator('input.library-search').fill('goblin');
   await expect(page.locator('.library-card').first()).toBeVisible({ timeout: 10_000 });
+});
+
+test('the DM can browse the bundled workshop collection and add a prop', async ({ page }) => {
+  const code = await makeSession();
+  await page.goto(`/dm/library?code=${code}`);
+  await page.fill('input[type=password]', DM_SECRET);
+  await page.getByRole('button', { name: 'Connect' }).click();
+
+  const modelsByName = [
+    'Plate Spear Soldier', 'Black Werewolf', 'Oak Gate Door', 'Autumn Oak Tree', 'Mossy Granite Rock', 'Ironbound Chest',
+  ];
+  await page.getByRole('button', { name: /Saved library/ }).click();
+  const search = page.locator('input.library-search');
+  for (const name of modelsByName) {
+    await search.fill(name);
+    const model = WORKSHOP_MODELS.find(model => model.id === name.toLowerCase().replaceAll(' ', '-'))!;
+    const card = page.getByRole('button', { name: new RegExp(name) });
+    await expect(card).toBeVisible();
+    const portrait = card.locator('img');
+    await expect(portrait).toHaveAttribute('src', model.portrait.url);
+    await expect(portrait).toHaveJSProperty('naturalWidth', 512);
+  }
+
+  await page.getByRole('button', { name: /Ironbound Chest/ }).click();
+  await page.getByRole('button', { name: /Add to this session/ }).click();
+  await expect(page.getByRole('button', { name: /Ironbound Chest.*Map object/i })).toBeVisible();
 });
 
 // The full library chain, across two windows in one browser: find an SRD
