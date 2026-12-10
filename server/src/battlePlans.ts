@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from 'express';
-import { readBattleDraft, type BattleDraft, type SavedBattle } from '../../shared/battlePlanner.js';
+import { readBattleDraft, readStoredBattleDraft, type BattleDraft, type SavedBattle } from '../../shared/battlePlanner.js';
 import { collectMapBattleGroups, type NeutralBattleRole } from '../../shared/battleGroups.js';
 import { validCR } from '../../shared/creatureScaling.js';
 import type { BattleAdvice } from '../../shared/battleAdvice.js';
@@ -19,12 +19,6 @@ const count = db.prepare('SELECT COUNT(*) AS total FROM battle_plans WHERE sessi
 const insert = db.prepare('INSERT INTO battle_plans(id, session_id, draft, updated_at) VALUES (?, ?, ?, ?)');
 const update = db.prepare('UPDATE battle_plans SET draft = ?, revision = revision + 1, updated_at = ? WHERE session_id = ? AND id = ? AND revision = ?');
 const remove = db.prepare('DELETE FROM battle_plans WHERE session_id = ? AND id = ? AND revision = ?');
-
-/** JSON is rebuilt from allowed planning fields, including when importing a backup. */
-export function readStoredBattleDraft(json: unknown): BattleDraft | null {
-  if (typeof json !== 'string') return null;
-  try { return readBattleDraft(JSON.parse(json)); } catch { return null; }
-}
 
 function readMapBattle(mapId: string, draft: BattleDraft, neutralRole: NeutralBattleRole,
   characters: ReturnType<typeof listCharacters>, monsters: ReturnType<typeof listMonsters>, monsterTemplates: ReturnType<typeof listMonsterTemplates>) {

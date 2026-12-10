@@ -10,7 +10,7 @@ import path from 'node:path';
 import { db, newId, newSessionCode } from './db.js';
 import { normalizeSessionCode, SessionCodeError } from './sessions.js';
 import { config } from './config.js';
-import { readStoredBattleDraft } from './battlePlans.js';
+import { readStoredBattleDraft } from '../../shared/battlePlanner.js';
 
 type Row = Record<string, unknown>;
 
