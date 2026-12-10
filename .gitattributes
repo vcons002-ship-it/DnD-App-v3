@@ -51,6 +51,7 @@ assets/miniatures/monster-provenance/glabrezu/** -filter -diff -merge -text
 
 # Small static object models and source art; preserve binary bytes in regular Git.
 client/public/miniatures/objects/*.glb -filter -diff -merge -text
+client/public/miniatures/workshop/*.glb -filter -diff -merge -text
 assets/miniatures/object-provenance/** -filter -diff -merge -text
 
 # Verified lossless character delivery copies and byte-stable receipts.

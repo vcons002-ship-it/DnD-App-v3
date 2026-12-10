@@ -10,6 +10,7 @@ import {mirrorImageCount,MIRROR_IMAGE_SPREAD} from '../../shared/linkedSpells.js
 import {resolveToken} from '../../shared/tokenDisplay.js';
 import {productionFamily} from '../../shared/assetProduction.js';
 import {MONSTER_MODEL_TYPES} from '../../shared/monsterAppearance.js';
+import {WORKSHOP_CREATURE_MODELS} from '../../shared/workshopModels.js';
 import {visionTiles as prepareVisionTiles} from './visionTiles.js';
 import type {MovementFrameTiming} from '../../shared/movementTiming.js';
 import {timingClock} from './movementTiming.js';
@@ -21,7 +22,7 @@ async function mapDimensions(image:string|null){
  if(!image||!/^\/uploads\/[a-zA-Z0-9_.-]+$/.test(image))return {width:1600,height:1200};
  let value=dimensions.get(image);if(!value){value=sharp(path.join(config.uploadsDir,image.slice(9))).metadata().then(m=>({width:m.width??1600,height:m.height??1200})).catch(()=>({width:1600,height:1200}));if(dimensions.size>=64)dimensions.delete(dimensions.keys().next().value!);dimensions.set(image,value);}return value;
 }
-const bundledMonsters=new Set<string>(MONSTER_MODEL_TYPES);
+const bundledMonsters=new Set<string>([...MONSTER_MODEL_TYPES,...WORKSHOP_CREATURE_MODELS]);
 function needs2dSprite(t:StateSnapshot['tokens'][number],s:StateSnapshot,sprites2d?:{pc:boolean;monster:boolean}):boolean{
  if(!sprites2d)return true;
  if(t.kind==='pc'){if(sprites2d.pc)return true;const c=s.characters.find(x=>x.id===t.refId);return !(resolveToken(s,t).dead||c?.modelType||['druk','varis','vanec'].includes((c?.name??'').trim().toLowerCase()));}

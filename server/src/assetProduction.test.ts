@@ -48,10 +48,19 @@ it('creates independent equipment-aware models even for known families and prese
   expect(creature.modelType).toBe('goblin');
 });
 
-it('allows deliberate generation for 2D creatures but excludes objects and avoids inventing armor', () => {
+it('allows deliberate generation for 2D creatures and props, with object-specific reference art', () => {
   const queue = new AssetQueue(file(), vi.fn());
   expect(queue.enqueue({ id: 'c', name: 'Cultist', modelType: 'none' }, { newModel: true })).toBeTruthy();
-  expect(queue.enqueue({ id: 'o', name: 'Chest', objectKind: 'chest' }, { newModel: true })).toBeUndefined();
+  const chest = { id: 'o', name: 'Ironbound Chest', objectKind: 'chest' as const };
+  expect(queue.enqueue(chest)).toBeUndefined();
+  const job = queue.enqueue(chest, { newModel: true, notes: 'Brass lock' });
+  expect(job).toMatchObject({ sourceMonsterId: chest.id, objectKind: 'chest', subjectFamily: 'object-chest' });
+  expect(job?.artBrief).toContain('Map prop: Ironbound Chest');
+  expect(job?.artBrief).toContain('Brass lock');
+  expect(queue.enqueue(chest, { newModel: true })?.id).toBe(job?.id);
+  const tree = queue.enqueue({ id: 'tree', name: 'Autumn Oak', objectKind: 'other' }, { newModel: true });
+  const rock = queue.enqueue({ id: 'rock', name: 'Granite Rock', objectKind: 'other' }, { newModel: true });
+  expect(tree?.family).not.toBe(rock?.family);
   expect(creatureArtBrief({ name: 'Wolf', actions: [{ name: 'Bite', description: 'Natural attack' }] })).toContain('do not infer worn armor from AC');
 });
 

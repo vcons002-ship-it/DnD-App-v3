@@ -23,6 +23,11 @@ function carriesManufacturedWeapon(job: AssetJob): boolean {
 
 /** Reference clarity matters more than cinematic illustration for reconstruction. */
 export function referenceArtPrompt(job:AssetJob,{transparent=false}={}):string {
+  const background=transparent?'Isolate the silhouettes on a transparent background. No cast shadows.':'Plain white background.';
+  if (job.objectKind) {
+    const door = job.objectKind === 'door' ? 'Show the same closed door in every view, standing upright, including its hinge and handle placement.' : '';
+    return `Generate an orthographic four-view turnaround sheet of one realistic inanimate fantasy tabletop prop for 3D reconstruction. Use this description: ${JSON.stringify(job.artBrief??job.objectKind)}. ${door} Render exactly four equal square panels in a 2 by 2 layout: top left straight front, top right straight back, bottom left left profile, bottom right right profile. Each view shows the same complete object from ground contact to top, with the same dimensions, proportions, orientation, materials and construction. Center each view with clear margin on all sides. Use soft neutral lighting and clear silhouettes. ${background} No creatures, figures, floor, display base, stand, scenery, text, panel borders, magic or extra objects.`;
+  }
   const subject=(job.subjectFamily??job.family).replaceAll('-',' ');
   const isHero = !!job.sourceCharacterId;
   const hasWeapon = carriesManufacturedWeapon(job);
@@ -47,6 +52,5 @@ export function referenceArtPrompt(job:AssetJob,{transparent=false}={}):string {
     ? 'Full body including feet and weapon, centered with clear margin on every side.'
     : 'Full body including feet/hooves and tail, centered with clear margin on every side.';
 
-  const background=transparent?'Isolate the silhouettes on a transparent background. No cast shadows.':'Plain white background.';
   return `${subjectLine} Realistic sculpted anatomy, natural proportions and face, clearly defined solid forms and believable skin, scales, fur, cloth, leather and metal. Restrained surface detail, crisp focus. No cartoon, chibi, cel shading or oversized head. ${anatomy} Use this data as visual reference: ${JSON.stringify(job.artBrief??'')}. ${poseLine} Strictly dead-on orthographic views only (no three-quarter angles): exactly four equal square panels in a 2 by 2 layout — top left straight front facing camera, top right straight back, bottom left flat left side profile facing left, bottom right flat right side profile facing right. Same subject, scale, proportions, clothing, equipment and pose in every view. ${framingLine} Soft even neutral studio lighting, minimal shadows, no dramatic highlights. ${background} No base, scenery, text, panel borders or magical effects.`;
 }

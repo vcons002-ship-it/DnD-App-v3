@@ -54,7 +54,10 @@ async function prepareSourceArt(job: AssetJob, progress: (stage: string) => void
     const panelSize=(await sharp(path.join(previous,'front.png')).metadata()).width??1024;
     const transparent=supportsNativeImageAlpha();
     const background=transparent?'Isolated on a transparent background, with no cast shadow.':'Plain white background.';
-    const prompt=`Create only the ${job.refreshView} orthographic full-body view of the same subject in this reference sheet. Battle-ready stance. Keep the other views' proportions, equipment, colors and pose consistent. ${job.artBrief??''} ${background} Neutral lighting. One view only, no text or borders.`;
+    const continuity = job.objectKind
+      ? 'Show the complete prop with the same proportions, orientation, colors and materials. No base, floor or scenery.'
+      : "Show the full body in a battle-ready stance. Keep the other views' proportions, equipment, colors and pose consistent.";
+    const prompt=`Create only the ${job.refreshView} orthographic view of the same subject in this reference sheet. ${continuity} ${job.artBrief??''} ${background} Neutral lighting. One view only, no text or borders.`;
     const result=await generateApiImage(prompt,{width:2048,height:2048,transparentBackground:transparent},[{mimeType:'image/png',data:source.toString('base64')}],signal);
     signal?.throwIfAborted();
     if('error' in result)throw new ProductionError('The image API could not refresh this view. The existing token is kept; retry or regenerate source art.');
@@ -140,11 +143,19 @@ export async function produceAsset(job: AssetJob, progress: (stage: string) => v
   progress('Reducing geometry and compressing textures');
   const reduced = path.join(attempt, 'reduced'), based = path.join(attempt, 'based');
   await runWorker(process.execPath, [path.join(scripts, 'reduce.mjs'), practical, reduced], log,undefined,signal);
-  progress('Fitting base and validating model');
-  await runWorker(blender, ['--background', '--python', path.join(scripts, 'prepare_base.py'), '--', path.join(reduced, 'model.glb'), based, job.family, String(productionTargetHeight(job))], log,undefined,signal);
+  const reducedModel = path.join(reduced, 'model.glb');
+  const fittedModel = path.join(based, `${job.family}-board-source.glb`);
+  if (job.objectKind) {
+    progress('Grounding and sizing the map object');
+    await fs.mkdir(based, { recursive: true });
+    await runWorker(blender, ['--background', '--python-exit-code', '1', '--python', path.join(scripts, 'prepare_object.py'), '--', reducedModel, fittedModel, job.family], log, undefined, signal);
+  } else {
+    progress('Fitting base and validating model');
+    await runWorker(blender, ['--background', '--python', path.join(scripts, 'prepare_base.py'), '--', reducedModel, based, job.family, String(productionTargetHeight(job))], log, undefined, signal);
+  }
   progress('Applying verified lossless texture and mesh compression');
   const output = path.join(attempt, 'model.glb');
-  await runWorker(process.execPath, [path.join(scripts, 'package.mjs'), path.join(reduced, 'model.glb'), path.join(based, `${job.family}-board-source.glb`), output, job.family], log,undefined,signal);
+  await runWorker(process.execPath, [path.join(scripts, 'package.mjs'), reducedModel, fittedModel, output, job.family], log,undefined,signal);
   const model = JSON.parse(await fs.readFile(path.join(attempt, 'model.json'), 'utf8')) as ProducedMiniature;
   const filename = `${job.family}-${model.sha256.slice(0, 16)}.glb`;
   const directory = path.join(config.uploadsDir, 'miniatures');

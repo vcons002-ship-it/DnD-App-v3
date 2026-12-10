@@ -8,7 +8,7 @@ import { config } from './config.js';
 import { loadSettings } from './settings.js';
 import { refreshOllama } from './ai/ollama.js';
 import { refreshComfy } from './ai/comfy.js';
-import { seedLibraryItems, seedLibraryCreatures } from './library.js';
+import { seedLibraryItems, seedLibraryCreatures, seedWorkshopLibrary } from './library.js';
 import { migrateDuplicateAttackAbilities, migrateSrdImmunities } from './trustMigrations.js';
 import { createApiRouter } from './routes.js';
 import { registerSocketHandlers } from './socketHandlers.js';
@@ -40,7 +40,7 @@ loadSettings(); // apply any DM-saved API key / model overrides on top of env
 void refreshOllama().then((up) => up && console.log('  Local Ollama reachable for AI.'));
 void refreshComfy().then((up) => up && console.log('  Local ComfyUI reachable for art generation.'));
 const seeded = seedLibraryItems(); // one-time fill of the cross-session item library
-const seededCreatures = seedLibraryCreatures();
+const seededCreatures = seedLibraryCreatures() + seedWorkshopLibrary();
 // Trust-fix data repairs (idempotent; touch only unedited app-produced data).
 migrateDuplicateAttackAbilities();
 migrateSrdImmunities();

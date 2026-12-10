@@ -73,7 +73,7 @@ export function AssetProductionStatus({ monster, initiallyExpanded=false }: { mo
     {job?.error && <small>{job.error}</small>}
     {error && <small role="alert">{error}</small>}
     {job&&<SourceArtReview job={job} busy={busy} onApprove={()=>void action(`/api/assets/jobs/${job.id}/art`,{action:'approve',sha256:job.sourceArt?.sha256})} onRegenerate={()=>regenerate()} onRefresh={regenerate}/>}
-    {!monster.objectKind&&<><div>
+    <div>
       {!model && !job && family && <button disabled={busy} onClick={() => void action('/api/assets/queue', { monsterId: monster.id })}>Create 3D model</button>}
       {custom?.state === 'ready' && monster.modelType !== custom.family && <button onClick={() => updateMonster({ monsterId: monster.id, modelType: custom.family })}>Use this model</button>}
       {job?.state === 'failed' && <button disabled={busy} onClick={() => void action(`/api/assets/jobs/${job.id}/retry`, {})}>Retry 3D</button>}
@@ -82,10 +82,11 @@ export function AssetProductionStatus({ monster, initiallyExpanded=false }: { mo
     </div>
     <details open={requestOpen} onToggle={e=>setRequestOpen(e.currentTarget.open)}>
       <summary>New 3D model</summary>
-      <small>Creates source art using this token’s weapons, attacks, and armor details. Review all four views before approving 3D generation. Keeps the current model until you choose Use this model.</small>
-      <label>Appearance notes (optional)<textarea aria-label="3D appearance notes" maxLength={600} value={notes} onChange={e => setNotes(e.target.value)} placeholder="For example: chainmail, crossbow held ready, sword sheathed" /></label>
+      <small>{monster.objectKind ? 'Describe the prop’s shape, materials, and colors.' : 'Creates source art using this token’s weapons, attacks, and armor details.'} Review all four views before approving 3D generation. Keeps the current model until you choose Use this model.</small>
+      {monster.objectKind === 'door' && <small>Creates a static door model. Doors linked to walls use their Map Features marker.</small>}
+      <label>Appearance notes (optional)<textarea aria-label="3D appearance notes" maxLength={600} value={notes} onChange={e => setNotes(e.target.value)} placeholder={monster.objectKind ? 'For example, weathered oak with brass hinges' : 'For example, chainmail with a crossbow held ready'} /></label>
       <button disabled={!state || busy || !!(custom && assetJobPending(custom))} onClick={() => void action('/api/assets/queue', { monsterId: monster.id, newModel: true, notes, expectedJobId: custom?.id ?? null })}>Generate new 3D model</button>
-    </details></>}
-    <ModelUploadControl key={monster.id} kind="monster" id={monster.id}/>
+    </details>
+    {!monster.objectKind&&<ModelUploadControl key={monster.id} kind="monster" id={monster.id}/>}
   </div>;
 }

@@ -3,9 +3,30 @@
 New or updated creature templates, spawned creatures, AI family edits and saved
 library creatures request a model automatically. Existing physical families are
 reused; encounter numbers, theme tags and tint changes do not generate new models.
-An explicit `none` family and map objects are excluded. Unknown names become a
+Automatic generation skips an explicit `none` family and map objects. Unknown names become a
 normalized family unless the DM or AI has supplied a more specific `modelType`.
 The DM should select an existing family for a named individual of an existing type.
+
+To craft a custom map object, add it in **Creatures** with the **Object** type
+set to Chest, Door, Trap, Item, or Other. Use **Other** for scenery such as trees
+and rocks. Open the object's **3D model** panel, describe its appearance, and
+choose **Generate new 3D model**. After the four views are approved and
+production finishes, choose **Use this model** and place the object. Props use
+the same Nano Banana and local 3D queue as miniatures and sit directly on the
+ground. Use the token's **3D size** control to adjust its footprint. A crafted
+door has a static mesh and the usual door-object controls. Wall-linked doors
+use the Map Features marker.
+
+In the DM's **Monster Library → Saved library**, search for **Plate Spear
+Soldier**, **Black Werewolf**, **Ironbound Chest**, **Oak Gate Door**, **Autumn
+Oak Tree**, or **Mossy Granite Rock**. Each entry ships with a tabletop model
+and a 2D portrait. The first start with this library batch adds missing entries
+and preserves existing entries of the same name.
+
+The Black Werewolf uses hybrid-form statistics adapted from the System Reference
+Document 5.1 by Wizards of the Coast LLC, available under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+[System Reference Document 5.1](https://dnd.wizards.com/resources/systems-reference-document)
 
 Missing families keep their normal 2D token while a persistent server queue works.
 Every newly generated model now stops for **source-art approval**. The image API

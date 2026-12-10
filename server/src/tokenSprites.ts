@@ -6,15 +6,17 @@ import {resolveToken} from '../../shared/tokenDisplay.js';
 import {COMBAT_ROLE_ICON} from '../../shared/combatRole.js';
 import type {StateSnapshot} from '../../shared/types.js';
 import {grantCachedAsset,rasterAsset} from './renderAssets.js';
+import {WORKSHOP_PORTRAITS} from '../../shared/workshopModels.js';
 const escape=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]!));
 const portraits=new Map<string,Promise<string|null>>();
 const spritePairCache=new Map<string,NonNullable<StateSnapshot['tokenSprites']>[string]>();
-/** Uploaded raster portraits only: no URL fetching, SVG scripts or filesystem traversal. */
+/** Read safe upload names or the fixed list of packaged workshop portraits. */
 async function portrait(url:string){
- if(!/^\/uploads\/[a-zA-Z0-9_.-]+$/.test(url))return null;
+ const file = WORKSHOP_PORTRAITS.has(url) ? path.join(config.clientDist, url.slice(1)) :
+  /^\/uploads\/[a-zA-Z0-9_.-]+$/.test(url) ? path.join(config.uploadsDir, url.slice('/uploads/'.length)) : undefined;
+ if(!file)return null;
  let cached=portraits.get(url);if(cached)return cached;
  cached=(async()=>{try{
-  const file=path.join(config.uploadsDir,url.slice('/uploads/'.length));
   const stat=await fs.stat(file);if(stat.size>32*1024*1024)return null;
   const buffer=await sharp(file,{limitInputPixels:40_000_000}).resize(384,384,{fit:'fill'}).png().toBuffer();
   return `data:image/png;base64,${buffer.toString('base64')}`;

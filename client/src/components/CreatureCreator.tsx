@@ -167,6 +167,7 @@ export function payloadFromDraft(draft: CreatureDraft): MonsterCreatePayload {
     maxHp: Math.max(1, draft.maxHp || 1),
     creatureType,
     disposition: draft.disposition,
+    modelType: draft.modelType || undefined,
     ...(isObject
       ? {
           objectKind: draft.objectKind,
@@ -183,7 +184,6 @@ export function payloadFromDraft(draft: CreatureDraft): MonsterCreatePayload {
           resistances: [...draft.resistances],
           immunities: [...draft.immunities],
           weaknesses: [...draft.weaknesses],
-          modelType: draft.modelType || undefined,
           modelColor: draft.modelColor || undefined,
           visualTags: draft.visualTags.length ? [...draft.visualTags] : undefined,
         }),

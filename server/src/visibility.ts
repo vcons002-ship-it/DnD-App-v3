@@ -12,6 +12,7 @@ import { listRipostes } from './reactions.js';
 import { getMapMusicBindings, getSessionMusic } from './music.js';
 import { encounterTags, creatureBaseName } from './encounterTags.js';
 import { resolveMonsterModelType } from '../../shared/monsterAppearance.js';
+import { WORKSHOP_MODELS_BY_ID } from '../../shared/workshopModels.js';
 import {
   getActiveMapId,
   getSessionById,
@@ -197,6 +198,14 @@ function playerMonsterName(m: Monster): string {
   return m.objectKind ? m.name : creatureBaseName(m.name);
 }
 
+function objectModelType(m: Monster): string | undefined {
+  const family = m.modelType;
+  if (!m.objectKind || !family) return;
+  if (family === 'spiritual-weapon' || /^uploaded-[a-f0-9]{8}$/.test(family) ||
+    family.startsWith(`object-${m.objectKind}-custom-`) ||
+    WORKSHOP_MODELS_BY_ID.get(family)?.objectKind === m.objectKind) return family;
+}
+
 export function toPlayerMonster(m: Monster): Monster | MonsterPublic {
   // Friendly = full stat block, but loot stays behind the same reveal gate as
   // every other tier (a friendly NPC's pockets aren't public until the DM says).
@@ -205,7 +214,7 @@ export function toPlayerMonster(m: Monster): Monster | MonsterPublic {
   return {
     id: m.id,
     name: playerMonsterName(m),
-    modelType: resolveMonsterModelType(m),
+    modelType: m.objectKind ? objectModelType(m) : resolveMonsterModelType(m),
     visualTags: m.visualTags,
     modelColor: m.modelColor,
     conditions: m.conditions.map(c=>c.combatEffect?.auraRecipients?{...c,combatEffect:{...c.combatEffect,auraRecipients:undefined}}:c),
@@ -388,7 +397,7 @@ export function createSnapshotBuilder(
       const miniaturePreloadFamilies = preview ? [] : [...new Set(tokens.flatMap(t => {
         if (t.kind !== 'monster') return [];
         const m = monById.get(t.refId); if (!m) return [];
-        const family = m.objectKind ? (m.modelType === 'spiritual-weapon' ? 'spiritual-weapon' : `object-${m.objectKind}`) : resolveMonsterModelType(m).replace(/ +/g, '-');
+        const family = m.objectKind ? objectModelType(m) ?? `object-${m.objectKind}` : resolveMonsterModelType(m).replace(/ +/g, '-');
         return family && family !== 'none' ? [family] : [];
       }).filter(Boolean))].sort();
       d = {

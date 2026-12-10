@@ -21,6 +21,7 @@ import { starterCreatures, COMMON_CREATURE_BATCH, COMMON_CREATURE_BATCH_2 } from
 import { missingCreatureFields } from './creatures/completeness.js';
 import { UNDEAD_FIEND_BATCH } from './creatures/undeadFiendLibrary.js';
 import { CULTIST_DEMON_BATCH } from './creatures/cultistDemonLibrary.js';
+import { workshopCreatures } from './creatures/workshopLibrary.js';
 
 // ---- Cross-session creature library ----
 
@@ -95,6 +96,22 @@ export function seedLibraryCreatures(): number {
       }
       setMeta('library-specific-families-v1', '1');
     }
+    return added;
+  })();
+}
+
+/** Keep this batch separate so older starter migrations do not touch props. */
+export const WORKSHOP_LIBRARY_MARKER = 'workshop-library-models-v1';
+export function seedWorkshopLibrary(): number {
+  return db.transaction(() => {
+    if (getMeta(WORKSHOP_LIBRARY_MARKER)) return 0;
+    let added = 0;
+    for (const entry of workshopCreatures()) {
+      if (getLibraryCreature(entry.name)) continue;
+      saveLibraryCreature(entry, true);
+      added++;
+    }
+    setMeta(WORKSHOP_LIBRARY_MARKER, '1');
     return added;
   })();
 }
