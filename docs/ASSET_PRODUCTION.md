@@ -18,13 +18,13 @@ door has a static mesh and the usual door-object controls. Wall-linked doors
 use the Map Features marker.
 
 In the DM's **Monster Library → Saved library**, search for **Plate Spear
-Soldier**, **Black Werewolf**, **Ironbound Chest**, **Oak Gate Door**, **Autumn
+Soldier**, **Black Werewolf**, **Grick**, **Ironbound Chest**, **Oak Gate Door**, **Autumn
 Oak Tree**, or **Mossy Granite Rock**. Each entry ships with a tabletop model
 and a 2D portrait. The first start with this library batch adds missing entries
 and preserves existing entries of the same name.
 
-The Black Werewolf uses hybrid-form statistics adapted from the System Reference
-Document 5.1 by Wizards of the Coast LLC, available under
+The Black Werewolf's hybrid-form and the Grick's statistics are adapted from
+the System Reference Document 5.1 by Wizards of the Coast LLC, available under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 [System Reference Document 5.1](https://dnd.wizards.com/resources/systems-reference-document)
 

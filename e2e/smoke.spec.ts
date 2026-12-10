@@ -141,7 +141,7 @@ test('the DM can browse the bundled workshop collection and add a prop', async (
   await page.getByRole('button', { name: 'Connect' }).click();
 
   const modelsByName = [
-    'Plate Spear Soldier', 'Black Werewolf', 'Oak Gate Door', 'Autumn Oak Tree', 'Mossy Granite Rock', 'Ironbound Chest',
+    'Plate Spear Soldier', 'Black Werewolf', 'Grick', 'Oak Gate Door', 'Autumn Oak Tree', 'Mossy Granite Rock', 'Ironbound Chest',
   ];
   await page.getByRole('button', { name: /Saved library/ }).click();
   const search = page.locator('input.library-search');
@@ -153,6 +153,17 @@ test('the DM can browse the bundled workshop collection and add a prop', async (
     const portrait = card.locator('img');
     await expect(portrait).toHaveAttribute('src', model.portrait.url);
     await expect(portrait).toHaveJSProperty('naturalWidth', 512);
+    if (name === 'Grick') {
+      await card.click();
+      const attacks = page.locator('.panel-section').filter({ has: page.getByRole('heading', { name: 'Grick', exact: true }) });
+      await expect(attacks).toContainText('Tentacles');
+      await expect(attacks).toContainText('2d6+2');
+      await expect(attacks).toContainText('Beak');
+      await expect(attacks).toContainText('1d6+2');
+      const glb = await page.request.get(model.url);
+      expect(glb.ok()).toBeTruthy();
+      expect((await glb.body()).subarray(0, 4).toString()).toBe('glTF');
+    }
   }
 
   await page.getByRole('button', { name: /Ironbound Chest/ }).click();

@@ -153,6 +153,25 @@
         "sha256": "395d464925462f240629ec28fdfd488bbfa3d237ebbd29a8923c79bb49c74a8b"
       },
       "sourceArtSha256": "07e651790cd27f03315729e321e319e9aa2059c361fa052b839b80e416e82d48"
+    },
+    {
+      "id": "grick",
+      "url": "/miniatures/workshop/grick-5c12bbc702d6.glb",
+      "bytes": 4832200,
+      "sha256": "5c12bbc702d6862fca4ee46c1e2d8ba4f8f899541526f7c16ef909ed353512dc",
+      "triangles": 20628,
+      "baseDiameter": 1,
+      "baseCenter": [
+        0,
+        0,
+        0
+      ],
+      "portrait": {
+        "url": "/miniatures/workshop/grick-23543e952e3c.webp",
+        "bytes": 100006,
+        "sha256": "23543e952e3c3e0d054c80cae4eaa583eb7fee5fbfe81cd67eb43118b5742dd5"
+      },
+      "sourceArtSha256": "52f15dd813e7d93c1b2625d08c348c69c8de7a47532dfe90f84f7dc333df856d"
     }
   ]
 }
