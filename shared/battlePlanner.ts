@@ -131,6 +131,11 @@ function readAttack(value: unknown): BattleGroup['attack'] {
   return label && finiteBetween(average, 0, 100000) ? { name: label, average } : undefined;
 }
 
+export function readStoredBattleDraft(json: unknown): BattleDraft | null {
+  if (typeof json !== 'string') return null;
+  try { return readBattleDraft(JSON.parse(json)); } catch { return null; }
+}
+
 /** Shared validation for writes and restored backups. No live entities or asset links are stored. */
 export function readBattleDraft(value: unknown): BattleDraft | null {
   const draft = record(value);
