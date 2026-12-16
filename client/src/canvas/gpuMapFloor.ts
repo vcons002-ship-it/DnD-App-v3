@@ -486,7 +486,9 @@ export function createGpuMapFloor(scene: Scene, renderer: WebGLRenderer, invalid
           const material = new MeshBasicMaterial({
             map: texture,
             transparent: true,
-            depthTest: false,
+            // Transparent sprites draw after opaque 3D miniatures in Three.js, so
+            // depthTest must be enabled for foreground miniatures to occlude 2D tokens behind them.
+            depthTest: true,
             depthWrite: false,
             toneMapped: false,
           });
@@ -502,7 +504,8 @@ export function createGpuMapFloor(scene: Scene, renderer: WebGLRenderer, invalid
           entry.texture.needsUpdate = true;
           entry.version = sprite.version;
         }
-        entry.mesh.position.set(sprite.x + sprite.bx + sprite.w / 2, -0.052, sprite.y + sprite.by + sprite.h / 2);
+        // Sit above the shadowed ground plane (-0.05, depthWrite: true) and below 3D miniature bases (0).
+        entry.mesh.position.set(sprite.x + sprite.bx + sprite.w / 2, -0.002, sprite.y + sprite.by + sprite.h / 2);
         entry.mesh.scale.set(sprite.w, sprite.h, 1);
         entry.mesh.material.opacity = sprite.opacity;
       }

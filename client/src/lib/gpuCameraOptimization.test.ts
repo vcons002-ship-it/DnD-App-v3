@@ -10,6 +10,7 @@ import {
   HemisphereLight,
   Matrix4,
   Mesh,
+  MeshBasicMaterial,
   MeshStandardMaterial,
   Scene,
   ShaderMaterial,
@@ -271,6 +272,51 @@ describe('createGpuMapFloor grid brightening', () => {
     expect(invalidate).toHaveBeenCalledTimes(2);
     expect(liveMesh.material.uniforms.gridAlpha.value).toBeCloseTo(0x5c / 255, 6);
     expect(liveMesh.material.uniforms.gridWidth.value).toBe(1);
+
+    floor.dispose();
+  });
+
+  it('depth-tests 2D ground token sprites against 3D miniatures while keeping them above the shadowed ground plane', () => {
+    const scene = new Scene();
+    const fakeRenderer = {
+      capabilities: { maxTextureSize: 4096 },
+      domElement: { width: 800, height: 600 },
+      shadowMap: { needsUpdate: false },
+      getRenderTarget: () => null,
+      setRenderTarget() {},
+      getClearAlpha: () => 0,
+      getClearColor: (c: { set: (v: number) => void }) => c.set(0),
+      setClearColor() {},
+      clear() {},
+      render() {},
+    } as unknown as WebGLRenderer;
+
+    const floor = createGpuMapFloor(scene, fakeRenderer, vi.fn());
+    floor.syncGroundSprites([
+      {
+        id: 'tok-2d',
+        canvas: { width: 64, height: 64 } as unknown as HTMLCanvasElement,
+        x: 100,
+        y: 120,
+        bx: -32,
+        by: -32,
+        w: 64,
+        h: 64,
+        opacity: 1,
+        version: 'v1',
+      },
+    ]);
+
+    const spritesRoot = scene.getObjectByName('gpu-ground-sprites')!;
+    const spriteMesh = spritesRoot.children[0] as Mesh<BufferGeometry, MeshBasicMaterial>;
+    expect(spriteMesh).toBeDefined();
+    expect(spriteMesh.material.transparent).toBe(true);
+    expect(spriteMesh.material.depthTest).toBe(true);
+    expect(spriteMesh.material.depthWrite).toBe(false);
+    expect(spriteMesh.renderOrder).toBe(-9);
+    // Above battlefieldEnvironment's shadowed ground (-0.05) and below 3D miniature bases (0).
+    expect(spriteMesh.position.y).toBeGreaterThan(-0.05);
+    expect(spriteMesh.position.y).toBeLessThan(0);
 
     floor.dispose();
   });
