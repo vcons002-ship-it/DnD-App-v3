@@ -120,10 +120,18 @@ Purely additive — the local workflow is unchanged.
   env override for tests/alt data dirs).
 
 **Backups (don't lose the campaign):**
-- **Automatic:** every session is exported to `server/data/backups/<timestamp>/`
-  every `BACKUP_INTERVAL_DAYS` (default **3.5** ≈ twice a week), keeping the newest
-  `BACKUP_KEEP` (default **8** ≈ 4 weeks). Restart-safe (last-run time is in
-  `app_meta`, re-checked every ~3h). Code: `server/src/backupScheduler.ts`.
+- **Automatic:** every `BACKUP_INTERVAL_DAYS` (default **3.5**), compare the
+  sessions, library and assets with the last verified snapshot under
+  `server/data/backups/<timestamp>/`. Ignore the bundle's `exportedAt`,
+  the session's `last_played_at` and temporary `claimed_by` socket IDs.
+  Unchanged checks verify the on-disk hashes and preserve all `BACKUP_KEEP`
+  snapshots (default **8**). The scheduler in `server/src/backupScheduler.ts`
+  stores the last attempt, successful check and actual snapshot separately
+  in `app_meta`. It checks at startup and every three hours, with a
+  retry delay of one day or the configured interval, whichever is shorter.
+  Only new incomplete manifests marked `rotateIncomplete` rotate together
+  (one retained). Historical failures and interrupted or unmarked folders
+  need manual review. A disk-full error discards only the current write.
   Each folder also holds **`library.json`** — the cross-session creature,
   character and item libraries with their icons inlined — checksum-verified like
   the session files (a folder is only "complete" if it was written too).

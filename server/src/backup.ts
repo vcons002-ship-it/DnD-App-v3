@@ -135,11 +135,16 @@ export function exportSession(code: string): SessionBundle | null {
   return bundle;
 }
 
+// Match root-relative paths in JSON strings (including nested JSON) and text,
+// never a suffix like wp-content/uploads/2025/... in a remote URL. Keep any
+// subpath together so safeUploadName warns instead of reading a directory.
+const LOCAL_UPLOAD = /(?<=["'\s(<\[]|\\[nrt])\/uploads\/([A-Za-z0-9._/-]+)/g;
+
 /** Inline every `/uploads/<file>` referenced in `scan` into `assets` (base64),
  *  within the shared byte budget. Returns the new running total. */
 function inlineUploads(scan: string, assets: Record<string, string>, warnings: string[], total = 0): number {
   const refs = new Set<string>();
-  for (const m of scan.matchAll(/\/uploads\/([A-Za-z0-9._-]+)/g)) refs.add(m[1]);
+  for (const m of scan.matchAll(LOCAL_UPLOAD)) refs.add(m[1]);
   for (const file of refs) {
     if (!safeUploadName(file)) { warnings.push(`Unsafe upload reference: ${file}`); continue; }
     try {
@@ -190,8 +195,7 @@ function restoreUploads(
 
 /** Deep-rewrite every upload path (covers nested JSON columns) on a copy. */
 function rewriteUploadPaths<T>(data: T, pathMap: Map<string, string>): T {
-  let j = JSON.stringify(data);
-  for (const [oldP, newP] of pathMap) j = j.split(oldP).join(newP);
+  const j = JSON.stringify(data).replace(LOCAL_UPLOAD, (url) => pathMap.get(url) ?? url);
   return JSON.parse(j) as T;
 }
 

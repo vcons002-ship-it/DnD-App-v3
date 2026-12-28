@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { config } from './config.js';
 import { exportSession, importSession } from './backup.js';
 import {
+  addChatMessage,
   createSession,
   getSessionByCode,
   createMap,
@@ -90,7 +94,40 @@ describe('session export / import', () => {
   it('reports missing upload assets instead of silently claiming a complete export', () => {
     const s = createSession('Missing artwork');
     createCharacter(s.id, { name: 'Missing icon', icon: '/uploads/absent-backup-test.png' });
-    expect(exportSession(s.code)?.assetWarnings).toContain('Unreadable upload: absent-backup-test.png');
+    addChatMessage(s.id, 'DM', 'dm', 'Local art\n/uploads/subdir/unsupported.png');
+    expect(exportSession(s.code)?.assetWarnings).toEqual(expect.arrayContaining([
+      'Unreadable upload: absent-backup-test.png',
+      'Unsafe upload reference: subdir/unsupported.png',
+    ]));
+  });
+
+  it('round-trips local art in nested JSON without reading or rewriting external links in chat', () => {
+    const s = createSession('Chat artwork');
+    const file = `${s.id}.png`;
+    const local = `/uploads/${file}`;
+    const bytes = Buffer.from('familiar');
+    fs.writeFileSync(path.join(config.uploadsDir, file), bytes);
+    createCharacter(s.id, {
+      name: 'Wizard',
+      sheetAbilities: [{ id: 'spell', type: 'spell', name: 'Familiar', description: '', summon: { icon: local } }],
+    });
+    const message = [
+      'https://example.org/wp-content/uploads/2025/11/owl.jpg',
+      `https://example.org${local}`,
+      '//cdn.example.org/uploads/remote.png',
+      'https://example.org/?image=/uploads/other.png',
+    ].join('\n');
+    addChatMessage(s.id, 'DM', 'dm', message);
+
+    const bundle = exportSession(s.code)!;
+    expect(bundle.assetWarnings).toBeUndefined();
+    expect(bundle.assets).toEqual({ [file]: bytes.toString('base64') });
+    const restored = exportSession(importSession(bundle).code)!;
+    expect(restored.chat[0].text).toBe(message);
+    const wizard = restored.characters.find(c => c.name === 'Wizard')!;
+    const icon = JSON.parse(String(wizard.sheet_abilities))[0].summon.icon;
+    expect(icon).not.toBe(local);
+    expect(restored.assets).toEqual({ [path.basename(icon)]: bytes.toString('base64') });
   });
 
   it('drops the durable owner on import (M6) and rejects a bad bundle version', () => {

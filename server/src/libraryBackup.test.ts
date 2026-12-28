@@ -23,6 +23,7 @@ import type { IOServer } from './connections.js';
 const tag = `LibBackup${Date.now()}`;
 const names = { creature: `${tag} Owlbear`, character: `${tag} Druk`, item: `${tag} Rope` };
 const iconFile = `${tag}-icon.png`;
+const description = `Rope art: https://example.org/uploads/${iconFile} and https://example.org/wp-content/uploads/2025/rope.jpg`;
 const iconBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
 
 const mine = (bundle: LibraryBundle): LibraryBundle => ({
@@ -41,7 +42,7 @@ beforeAll(() => {
   fs.writeFileSync(path.join(config.uploadsDir, iconFile), iconBytes);
   saveLibraryCreature({ name: names.creature, maxHp: 59, icon: `/uploads/${iconFile}` } as never, false);
   saveLibraryCharacter({ name: names.character, level: 5, icon: `/uploads/${iconFile}` }, false, 'owner-browser');
-  saveLibraryItem({ name: names.item, description: '50 ft of hempen rope' });
+  saveLibraryItem({ name: names.item, description });
 });
 
 describe('library backup', () => {
@@ -51,6 +52,7 @@ describe('library backup', () => {
     expect(bundle.creatures).toHaveLength(1);
     expect(bundle.characters).toHaveLength(1);
     expect(bundle.items).toHaveLength(1);
+    expect(bundle.assetWarnings ?? []).not.toContain('Unreadable upload: 2025');
     expect(Buffer.from(bundle.assets[iconFile], 'base64')).toEqual(iconBytes);
 
     wipe();
@@ -68,7 +70,7 @@ describe('library backup', () => {
     expect(creature.icon).not.toBe(`/uploads/${iconFile}`);
     expect(fs.readFileSync(path.join(config.uploadsDir, path.basename(creature.icon!)))).toEqual(iconBytes);
     expect(getLibraryCharacter(names.character)!.level).toBe(5);
-    expect(getLibraryItemByName(names.item)!.description).toBe('50 ft of hempen rope');
+    expect(getLibraryItemByName(names.item)!.description).toBe(description);
     // The saver's ownership survives, so they can still overwrite their own sheet.
     expect(db.prepare('SELECT owner_player_id FROM library_characters WHERE name = ?').get(names.character))
       .toEqual({ owner_player_id: 'owner-browser' });
@@ -79,7 +81,7 @@ describe('library backup', () => {
     const edited = { ...bundle, items: bundle.items.map((r) => ({ ...r, description: 'old copy' })) };
     const kept = importLibrary(edited);
     expect(kept.items).toEqual({ added: 0, replaced: 0, skipped: 1 });
-    expect(getLibraryItemByName(names.item)!.description).toBe('50 ft of hempen rope');
+    expect(getLibraryItemByName(names.item)!.description).toBe(description);
 
     const before = getLibraryItemByName(names.item)!.id;
     const replaced = importLibrary(edited, { replace: true });

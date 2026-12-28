@@ -319,11 +319,45 @@ Local data (`server/data/`, `server/uploads/`) and `.env` are git-ignored.
 | Key | Purpose |
 | --- | --- |
 | `PORT` | Local server port (default 4000) |
+| `BACKUP_INTERVAL_DAYS` | Days between scheduled checks for changes (default 3.5, about twice a week) |
+| `BACKUP_KEEP` | Number of verified snapshots to retain (default 8) |
 | `PUBLIC_URL` | Override the public base URL (named tunnel / other provider) |
 | `CF_TUNNEL_NAME` | Use a pre-created Cloudflare named tunnel for a stable URL |
 | `DM_PASSPHRASE` | DM login secret. Optional to set — if blank, one is generated on first run and saved to `server/data/dm-secret.txt` (printed at startup). A secret is always required to act as DM. |
 | `GEMINI_API_KEY` | Optional — enables AI creature/character generation |
 | `GEMINI_MODEL` | Optional — pin a Gemini model (blank auto-picks a current one) |
+
+### Automatic backups and recovery
+
+Find the latest timestamped folder under `server/data/backups/` whose
+`manifest.json` says `"complete": true` and which has no `verification-failed.txt`
+marker. Folder names use UTC. Check the
+expected session count and the list of files before restoring. On the DM
+screen, **Restore from backup file** imports each `session-*.json` as a new
+session. Import `library.json` separately to merge shared library entries.
+Local images travel with the exports. External image links remain links.
+Keep a separate copy of host settings and produced 3D models.
+
+When a backup is due, the server compares the sessions, shared library and
+embedded images with the last verified snapshot. It checks the saved files
+against their checksums and ignores export time, last join time and temporary
+character claims. If everything else matches, it leaves all eight restore
+points intact, even after months without play. Only a new, verified snapshot
+can displace the oldest one. When the check detects a missing file or checksum
+mismatch, it creates a fresh backup and marks the damaged folder with
+`verification-failed.txt`. Keep that folder for manual recovery if needed.
+It no longer counts toward the retention limit.
+
+The server checks whether a run is due at startup and every three hours.
+After a failure it waits 24 hours to retry, or one normal backup interval
+if shorter. It checks for 512 MiB of free space beyond each bundle before
+writing. Look in the server
+log for disk errors and in the manifest for missing files. A `.partial` file
+is an unfinished write.
+
+Failed attempts never displace verified backups. The server retains one
+recent incomplete snapshot separately. Older incomplete backups from before
+this change and folders without a manifest stay on disk for manual review.
 
 ## Roadmap
 
